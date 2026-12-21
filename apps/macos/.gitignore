@@ -1,0 +1,13 @@
+.build/
+.build-log
+.sdk-source/
+botd-sdk/
+Packages/
+Botline.app/
+RouteProbe/.scratch/
+*.png
+*.log
+*.patch.tmp
+macos.patch
+.directory/
+.runtime/
