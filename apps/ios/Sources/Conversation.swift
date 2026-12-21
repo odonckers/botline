@@ -8,6 +8,7 @@ struct Conversation: View {
     let icon: String?
     let live: Bool
 
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var type
     @ScaledMetric private var leading = 4.0
@@ -21,7 +22,8 @@ struct Conversation: View {
                         Text(verbatim: message.text)
                             .lineSpacing(leading / 2)
                             .padding(.horizontal, 16).padding(.vertical, 11)
-                            .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 21))
+                            .foregroundStyle(BotlineTheme.onSolid(in: scheme))
+                            .background(BotlineTheme.solid(in: scheme), in: RoundedRectangle(cornerRadius: 21))
                             .overlay {
                                 if contrast == .increased {
                                     RoundedRectangle(cornerRadius: 21).stroke(.secondary)

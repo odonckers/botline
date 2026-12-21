@@ -14,8 +14,17 @@ public enum BotlineTheme {
     public static let readingWidth: CGFloat = 640
     public static let ink = Color.primary
     public static let muted = Color.secondary
-    public static let focus = Color.accentColor
-    public static let error = Color.red
+    public static let focus = ink
+    public static let error = ink
+
+    // Keep text and fill paired, even over a material or a selected row.
+    public static func solid(in scheme: ColorScheme) -> Color {
+        scheme == .dark ? .white : .black
+    }
+
+    public static func onSolid(in scheme: ColorScheme) -> Color {
+        scheme == .dark ? .black : .white
+    }
     #if os(macOS)
     public static let line = Color(nsColor: .separatorColor)
     public static let surface = Color(nsColor: .controlBackgroundColor)
@@ -42,12 +51,12 @@ public struct BotlineButtonStyle: ButtonStyle {
     public func makeBody(configuration: Configuration) -> some View {
         let primary = kind == .primary || kind == .primaryIcon
         let icon = kind == .icon || kind == .primaryIcon
-        let shape = RoundedRectangle(cornerRadius: icon ? 100 : BotlineTheme.radius, style: .continuous)
-        let fill = primary && enabled ? BotlineTheme.ink : BotlineTheme.ink.opacity(primary ? 0.09 : 0.055)
-        let text = !enabled ? BotlineTheme.muted : primary ? (scheme == .dark ? Color.black : Color.white) : BotlineTheme.ink
+        let shape = RoundedRectangle(cornerRadius: 100, style: .continuous)
+        let fill = primary && enabled ? BotlineTheme.solid(in: scheme) : BotlineTheme.ink.opacity(primary ? 0.09 : 0.055)
+        let text = !enabled ? BotlineTheme.muted : primary ? BotlineTheme.onSolid(in: scheme) : BotlineTheme.ink
         ZStack {
             configuration.label.opacity(loading ? 0 : 1)
-            if loading { ProgressView().controlSize(.small).accessibilityHidden(true) }
+            if loading { ProgressView().controlSize(.small).tint(BotlineTheme.ink).accessibilityHidden(true) }
         }
             .font(.body.weight(.semibold))
             .foregroundStyle(text)
@@ -55,8 +64,13 @@ public struct BotlineButtonStyle: ButtonStyle {
             .frame(minWidth: BotlineTheme.target, minHeight: BotlineTheme.target)
             .background(fill, in: shape)
             .overlay(shape.fill(Color.gray.opacity(enabled && configuration.isPressed ? 0.28 : 0)).allowsHitTesting(false))
-            .overlay(shape.stroke(focused ? BotlineTheme.focus : contrast == .increased ? BotlineTheme.ink : .clear,
-                                  lineWidth: focused ? 2 : 1).allowsHitTesting(false))
+            .overlay {
+                if focused {
+                    shape.inset(by: -3).stroke(BotlineTheme.focus, lineWidth: 2).allowsHitTesting(false)
+                } else if contrast == .increased {
+                    shape.stroke(BotlineTheme.ink).allowsHitTesting(false)
+                }
+            }
             .contentShape(shape)
             .modifier(ControlFeedback(shape: shape, enabled: enabled, pressed: configuration.isPressed))
     }
@@ -172,28 +186,15 @@ private struct Composer: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: BotlineTheme.composerRadius, style: .continuous)
+        let strongEdge = BotlineTheme.solidChrome(reduceTransparency: opaque, contrast: contrast)
         content
             #if os(macOS)
             .padding(BotlineTheme.related).padding(.leading, BotlineTheme.small)
             #else
             .padding(BotlineTheme.small)
             #endif
-            .background {
-                if BotlineTheme.solidChrome(reduceTransparency: opaque, contrast: contrast) {
-                    shape.fill(BotlineTheme.surface)
-                } else {
-                    #if compiler(>=6.2)
-                    if #available(macOS 26, iOS 26, *) {
-                        Color.clear.glassEffect(.regular, in: shape)
-                    } else {
-                        shape.fill(.regularMaterial)
-                    }
-                    #else
-                    shape.fill(.regularMaterial)
-                    #endif
-                }
-            }
-            .overlay(shape.stroke(focused ? BotlineTheme.focus : contrast == .increased ? BotlineTheme.ink : BotlineTheme.line,
+            .background(BotlineTheme.surface, in: shape)
+            .overlay(shape.stroke(focused ? BotlineTheme.focus : strongEdge ? BotlineTheme.ink : BotlineTheme.line,
                                   lineWidth: focused ? 2 : 1).allowsHitTesting(false))
     }
 }

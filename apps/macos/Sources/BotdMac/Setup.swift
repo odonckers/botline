@@ -53,7 +53,9 @@ struct Setup: View {
                 }
                 switch session.setup {
                 case .welcome:
-                    BotFace().scaleEffect(1.6).frame(width: 48, height: 48)
+                    Image(nsImage: RelayMark.welcome).renderingMode(.template)
+                        .foregroundStyle(BotlineTheme.ink).frame(width: 48, height: 48)
+                        .accessibilityHidden(true)
                     Text("Welcome to Botline").font(.largeTitle.bold())
                     Text("Choose where your conversations live. You can switch servers later.")
                         .foregroundStyle(.secondary)
@@ -77,7 +79,7 @@ struct Setup: View {
     func choice(_ title: String, _ detail: String, _ icon: String, _ page: Session.Page) -> some View {
         Button { session.setup = page } label: {
             HStack(spacing: 16) {
-                Image(systemName: icon).font(.title2).foregroundStyle(Color.accentColor).frame(width: 42, height: 42).background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                Image(systemName: icon).font(.title2).foregroundStyle(BotlineTheme.ink).frame(width: 42, height: 42).background(BotlineTheme.ink.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title).font(.title3.weight(.semibold))
                     Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
