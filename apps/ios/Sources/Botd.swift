@@ -69,8 +69,9 @@ struct Contacts: View {
                         Label {
                             Text("Welcome to Botline")
                         } icon: {
-                            Image("BotFace").resizable().frame(width: 72, height: 72)
-                                .foregroundStyle(Color.accentColor)
+                            Image("BotlineMark").resizable().scaledToFit()
+                                .frame(width: 48, height: 48).padding(12)
+                                .foregroundStyle(BotlineTheme.ink).accessibilityHidden(true)
                         }
                     } description: {
                         Text("Chat with Chief or another bot on your Mac, NAS or server. Start with a trusted address or pairing link.")

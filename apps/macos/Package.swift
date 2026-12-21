@@ -8,5 +8,5 @@ let package = Package(
     targets: [.executableTarget(name: "BotdMac", dependencies: [
         .product(name: "BotdClient", package: "botd-sdk"),
         .product(name: "BotlineUI", package: "BotlineUI")
-    ]), .testTarget(name: "BotdMacTests", dependencies: ["BotdMac"])]
+    ], resources: [.copy("Relay")]), .testTarget(name: "BotdMacTests", dependencies: ["BotdMac"])]
 )

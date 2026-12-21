@@ -18,11 +18,12 @@ struct MessageLine: View {
                 .font(.system(size: compact ? size * 0.94 : size))
                 .lineSpacing(compact ? 3 : 5)
                 .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(outgoing ? BotlineTheme.onSolid(in: scheme) : BotlineTheme.ink)
                 .padding(.horizontal, outgoing ? BotlineTheme.inset : 0)
                 .padding(.vertical, outgoing ? 9 : 0)
                 .background {
                     if outgoing {
-                        shape.fill(.primary.opacity(scheme == .dark ? 0.105 : 0.065))
+                        shape.fill(BotlineTheme.solid(in: scheme))
                             .overlay(shape.stroke(.primary.opacity(contrast == .increased ? 1 : 0)))
                     }
                 }

@@ -19,7 +19,7 @@ targets:
     sources: [Sources]
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: dev.odonckers.botd.ios
-      ASSETCATALOG_COMPILER_APPICON_NAME: ""
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       INFOPLIST_KEY_CFBundleDisplayName: Botline
       INFOPLIST_KEY_UILaunchScreen_Generation: YES
       INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES

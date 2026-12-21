@@ -24,19 +24,7 @@ final class Companion: NSObject {
         } else if item == nil {
             item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
             guard let button = item?.button else { return }
-            // First path of botd/site/public/logo.svg, scaled from the 32-point icon grid.
-            let face = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
-                let path = NSBezierPath(roundedRect: NSRect(x: 2, y: 4, width: 28, height: 24), xRadius: 6, yRadius: 6)
-                path.appendRect(NSRect(x: 8, y: 9, width: 6, height: 9))
-                path.appendRect(NSRect(x: 18, y: 14, width: 6, height: 4))
-                path.windingRule = .evenOdd
-                path.transform(using: AffineTransform(scale: 18.0 / 32))
-                NSColor.black.setFill()
-                path.fill()
-                return true
-            }
-            face.isTemplate = true
-            button.image = face
+            button.image = RelayMark.menu
             button.setAccessibilityLabel("Botline")
             button.toolTip = "Botline"
             button.target = self
