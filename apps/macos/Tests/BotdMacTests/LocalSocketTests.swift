@@ -77,7 +77,11 @@ final class LocalSocketTests: XCTestCase {
             }
             let result = withUnsafePointer(to: &addr) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                    #if canImport(Darwin)
+                    Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                    #else
+                    Glibc.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+                    #endif
                 }
             }
             guard result == 0 else { return XCTFail("bind failed") }
