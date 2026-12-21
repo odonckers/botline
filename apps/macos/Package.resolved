@@ -1,0 +1,13 @@
+{
+  "pins" : [
+    {
+      "identity" : "botd-sdk",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/odonckers/botd-sdk.git",
+      "state" : {
+        "revision" : "7c83fe9642790fba83b613ad897805c70b5d6eb5"
+      }
+    }
+  ],
+  "version" : 2
+}

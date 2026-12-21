@@ -1,0 +1,9 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")/.."
+products="${TMPDIR:-/tmp}/botd-ios-derived/Build/Products/Debug-iphonesimulator"
+check="$PWD/.build/contact-checks"
+xcrun --sdk iphonesimulator swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+    -target arm64-apple-ios17.0-simulator -module-cache-path .build/ModuleCache \
+    -I "$products" "$products/BotdClient.o" Fixture/ContactChecks.swift -o "$check"
+xcrun simctl spawn "${1:-booted}" "$check"

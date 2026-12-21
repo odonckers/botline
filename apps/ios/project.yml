@@ -1,0 +1,45 @@
+name: Botd
+options:
+  deploymentTarget:
+    iOS: "17.0"
+packages:
+  BotlineUI:
+    path: ../shared/BotlineUI
+  botd-sdk:
+    url: https://github.com/odonckers/botd-sdk.git
+    revision: "7c83fe9642790fba83b613ad897805c70b5d6eb5"
+settings:
+  GENERATE_INFOPLIST_FILE: YES
+  SWIFT_VERSION: "5.0"
+  TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  Botd:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: dev.odonckers.botd.ios
+      ASSETCATALOG_COMPILER_APPICON_NAME: ""
+      INFOPLIST_KEY_CFBundleDisplayName: Botline
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+      INFOPLIST_KEY_NSLocalNetworkUsageDescription: Botline connects to the botd hosts you pair.
+    dependencies:
+      - package: BotlineUI
+      - package: botd-sdk
+        product: BotdClient
+  BotdUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: dev.odonckers.botd.ios.uitests
+    dependencies:
+      - target: Botd
+schemes:
+  Botd:
+    build:
+      targets:
+        Botd: all
+    test:
+      targets: [BotdUITests]
