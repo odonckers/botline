@@ -140,7 +140,14 @@ struct ContactSections: View {
                             Button(bot.friendlyName) { session.editor = BotEdit(bot, client: client) }
                         }
                     } label: {
-                        Label("Bot Settings", systemImage: "slider.horizontal.3")
+                        Label {
+                            Text("Bot Settings")
+                        } icon: {
+                            Image(systemName: "slider.horizontal.3")
+                                .symbolRenderingMode(.monochrome)
+                                .foregroundStyle(BotlineTheme.ink)
+                                .accessibilityHidden(true)
+                        }
                     }.menuStyle(.button).buttonStyle(BotlineButtonStyle(.quiet))
                 }
             }
