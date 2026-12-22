@@ -407,7 +407,7 @@ fn identity(s: &State, t: Palette) -> El {
 pub fn root(s: &State, cx: &mut Cx<State>) -> El {
     let t = if cx.system_dark() { NIGHT } else { DAY };
     if !s.workspace {
-        return onboarding(s, t);
+        return onboarding(s, t).key("connection-screen");
     }
     let side = s.sidebar || s.session.bots.len() > 5;
     let mut bar = row()
@@ -425,9 +425,11 @@ pub fn root(s: &State, cx: &mut Cx<State>) -> El {
         })
         .child(identity(s, t));
     if !side && !s.session.bots.is_empty() {
-        bar = bar.child(el().w(12.)).child(tabs(s, t, false));
+        bar = bar
+            .child(el().w(12.).key("tab-gap"))
+            .child(tabs(s, t, false).key("tab-strip"));
     } else {
-        bar = bar.child(spacer());
+        bar = bar.child(spacer().key("tab-spacer"));
     }
     bar = bar
         .child(toggle(t, "tasks", "Task pane", true, s.tasks_open, |s| {
@@ -468,8 +470,9 @@ pub fn root(s: &State, cx: &mut Cx<State>) -> El {
         .fill(c(t.chrome))
         .px(8.)
         .pb(8.)
-        .child(bar)
-        .child(panes)
+        .key("workspace")
+        .child(bar.key("toolbar"))
+        .child(panes.key("panes"))
 }
 
 fn change_thread(s: &mut State, id: &str) {
@@ -647,10 +650,15 @@ fn conversation(s: &State, t: Palette) -> El {
                 .on_press(move |s: &mut State| change_thread(s, &id)),
         );
     }
-    let mut panel = pane(t).grow(1.).shrink().min_w(0.).child(header);
+    let mut panel = pane(t)
+        .grow(1.)
+        .shrink()
+        .min_w(0.)
+        .child(header.key("chat-header"));
     if !session.error.is_empty() {
         panel = panel.child(
             col()
+                .key("error")
                 .w_full()
                 .fill(c(t.warn_bg))
                 .padding(12.)
@@ -778,7 +786,17 @@ fn conversation(s: &State, t: Palette) -> El {
     }
     panel = panel.child(history);
 
-    let mut bottom = col().w_full().px(15.).pb(13.).pt(8.).gap(9.);
+    let mut bottom = col()
+        .key(if session.can_send() && !s.sample {
+            "compose"
+        } else {
+            "read-only"
+        })
+        .w_full()
+        .px(15.)
+        .pb(13.)
+        .pt(8.)
+        .gap(9.);
     if !s.sample && session.can_send() {
         bottom = bottom
             .child(rule(t))
