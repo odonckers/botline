@@ -50,6 +50,7 @@ final class ContactsUITests: XCTestCase {
         XCTAssertTrue(nas.waitForExistence(timeout: 5))
         nas.tap()
         XCTAssertTrue(textContaining("overnight backup").waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["contact-tasks"].exists)
         XCTAssertTrue(textContaining("Every file matches").waitForExistence(timeout: 5))
         XCTAssertTrue(app.navigationBars["Chief"].exists)
         capture("Observer")
@@ -444,6 +445,30 @@ final class ContactsUITests: XCTestCase {
         field.typeText("Next backup?")
         XCTAssertTrue(app.buttons["Send message"].isHittable)
         capture("LargeType")
+    }
+
+    @MainActor
+    func testOperatorOpensOnlyTheSelectedBotsWorker() throws {
+        try XCTSkipIf(fixturePin.isEmpty, "Run Fixture/test.sh")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment = ["BOTD_FIXTURE": fixturePin, "BOTD_SEED": "1"]
+        app.launch()
+        pairHost(app, port: 46179)
+        contact(app, host: nasID, bot: chief).tap()
+        let tasks = app.buttons["contact-tasks"]
+        XCTAssertTrue(tasks.waitForExistence(timeout: 10))
+        tasks.tap()
+        let job = app.descendants(matching: .any)["task-0190a000-0000-7000-8000-000000000021"]
+        XCTAssertTrue(job.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["task-0190a000-0000-7000-8000-000000000022"].exists)
+        job.tap()
+        let worker = app.descendants(matching: .any)["worker-0190a000-0000-7000-8000-000000000031"]
+        XCTAssertTrue(worker.waitForExistence(timeout: 5))
+        worker.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Worker verified'")).firstMatch.waitForExistence(timeout: 8))
+        let send = app.buttons["Send message"]
+        XCTAssertFalse(send.exists && send.isHittable)
     }
 
     @MainActor

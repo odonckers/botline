@@ -26,4 +26,4 @@ if grep -q '^unexpected-' "$log"; then
     echo "Fixture detected a forbidden write or inventory request" >&2
     exit 1
 fi
-echo "No observer writes, settings changes or inventory subscriptions."
+echo "No unexpected writes or inventory subscriptions."

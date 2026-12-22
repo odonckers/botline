@@ -22,6 +22,25 @@ BOTS = [
 EMPTY = dict(id="0190a000-0000-7000-8000-000000000003", name="notes", avatar="blink",
              standing_thread="0190a000-0000-7000-8000-000000000013")
 
+TASK = "0190a000-0000-7000-8000-000000000021"
+WORKER = "0190a000-0000-7000-8000-000000000031"
+
+
+def task_frames():
+    job = dict(id=TASK, bot=BOTS[0]["id"], title="Check archive", phase="working",
+               needs_user=True, open_decisions=1, threads=[WORKER], created_at=1, updated_at=2)
+    other = dict(job, id="0190a000-0000-7000-8000-000000000022", bot=BOTS[1]["id"],
+                 title="Other bot task", threads=[])
+    shell = dict(kind="shell", projects=[], threads=[], decisions=[], bots=BOTS, tasks=[other, job])
+    home = BOTS[0]["standing_thread"]
+    detail = snapshot(dict(kind="thread", thread=home), BOTS)
+    stream = detail["stream"]
+    stream["id"] = stream["thread"]["id"] = WORKER
+    stream["thread"]["role"] = dict(type="worker", bot=job["bot"], task=TASK, parent=home)
+    stream["thread"]["items"][1]["content"]["harness"]["text"] = "Worker verified the archive."
+    return shell, detail
+
+
 def snapshot(target, bots):
     if target["kind"] != "thread":
         raise ValueError("Contact flow must not read inventory")
@@ -50,7 +69,7 @@ def snapshot(target, bots):
     return dict(kind="thread", stream=dict(id=tid, version=5, thread=thread))
 
 
-async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False):
+async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False, task_flow=False):
     def send(**payload):
         data = json.dumps(payload).encode()
         writer.write(len(data).to_bytes(4, "big") + data)
@@ -97,6 +116,16 @@ async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False)
                 break
             elif body.get("method") == "subscribe":
                 sub, target = body["subscription"], body["target"]
+                if task_flow and role == "operator" and (
+                    target["kind"] == "shell" or
+                    (target["kind"] == "thread" and target["thread"] == WORKER)
+                ):
+                    shell, worker = task_frames()
+                    send(type="response", id=frame["id"], body=dict(kind="subscribed", resumed=False))
+                    send(type="snapshot", subscription=sub, sequence=5,
+                         body=shell if target["kind"] == "shell" else worker)
+                    await writer.drain()
+                    continue
                 if target["kind"] != "thread":
                     print("unexpected-subscription", flush=True)
                     break
@@ -109,6 +138,9 @@ async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False)
                          item="i3", turn="t1", channel="assistant_text", text="I checked the archive too. Every file matches the original."))
             elif body.get("method") in ("configure", "read_bot_settings", "save_bot_settings") or (role == "observer" and body.get("method") == "thread_command"):
                 print("unexpected-write", flush=True)
+                break
+            elif task_flow and body.get("method") == "thread_command":
+                print("unexpected-task-write", flush=True)
                 break
             elif body.get("method") == "thread_command" and role == "operator":
                 if body["thread"] != "0190a000-0000-7000-8000-000000000011" or body["command"]["message"]["text"] != "When is the next backup?":
@@ -145,8 +177,9 @@ async def main():
     other = await asyncio.start_server(lambda r, w: handle(r, w, pin, "observer", BOTS[1:]), "127.0.0.1", 46176, ssl=context)
     empty = await asyncio.start_server(lambda r, w: handle(r, w, pin, "observer", [], [dict(BOTS[0], avatar="blink")]), "127.0.0.1", 46177, ssl=context)
     old = await asyncio.start_server(lambda r, w: handle(r, w, pin, "observer", legacy=True), "127.0.0.1", 46178, ssl=context)
+    tasks = await asyncio.start_server(lambda r, w: handle(r, w, pin, "operator", task_flow=True), "127.0.0.1", 46179, ssl=context)
     print(pin.hex(), flush=True)
-    async with server, operator, other, empty, old:
+    async with server, operator, other, empty, old, tasks:
         await server.serve_forever()
 
 

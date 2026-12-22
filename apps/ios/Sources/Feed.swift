@@ -9,6 +9,7 @@ struct Feed: View {
     @State private var selected: Wire.BotId?
     @State private var checking: ContactKey?
     @State private var profile = false
+    @State private var showingTasks = false
     @State private var editing: DirectoryContact?
     @State private var quickEdit: DirectoryContact?
     @State private var serverAvatar: BotdClient.BotSettings.Avatar?
@@ -37,6 +38,13 @@ struct Feed: View {
     }
 
     private var standing: Wire.ThreadId? { active?.standingThread }
+
+    private var canViewTasks: Bool {
+        role == .operator && host.credentials.role == .operator && client != nil
+            && standing != nil && transcript?.stream.thread?.id == standing && threadStatus.isEmpty
+            && status.isEmpty && failure == nil && threadFailure == nil
+            && current != nil && directory.hosts.first(where: { $0.id == host.id })?.credentials == host.credentials
+    }
 
     private var current: SavedBot? {
         directory.hosts.first { $0.id == host.id }?.contacts.first { $0.key == contact?.key }
@@ -106,6 +114,13 @@ struct Feed: View {
         }
         .toolbar {
             if let contact {
+                if canViewTasks {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { showingTasks = true } label: {
+                            Label("Tasks", systemImage: "checklist")
+                        }.accessibilityIdentifier("contact-tasks")
+                    }
+                }
                 ToolbarItem(placement: .principal) {
                     Button { profile = true } label: {
                         HStack(spacing: 7) {
@@ -119,6 +134,16 @@ struct Feed: View {
                     .accessibilityHint("Show details on " + host.location)
                 }
 
+            }
+        }
+        .onChange(of: canViewTasks) { _, allowed in
+            if !allowed { showingTasks = false }
+        }
+        .sheet(isPresented: $showingTasks) {
+            if canViewTasks, let contact, let client, let standing {
+                TaskBrowser(client: client, host: host, bot: contact.id, standing: standing,
+                            name: contact.alias.botDisplayName, icon: displayIcon)
+                    .id(standing)
             }
         }
         .sheet(isPresented: showing($quickEdit)) {
