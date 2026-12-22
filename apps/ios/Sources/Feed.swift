@@ -10,6 +10,7 @@ struct Feed: View {
     @State private var checking: ContactKey?
     @State private var profile = false
     @State private var showingTasks = false
+    @State private var answeredRequests = Set<Wire.RequestId>()
     @State private var editing: DirectoryContact?
     @State private var quickEdit: DirectoryContact?
     @State private var serverAvatar: BotdClient.BotSettings.Avatar?
@@ -142,7 +143,7 @@ struct Feed: View {
         .sheet(isPresented: $showingTasks) {
             if canViewTasks, let contact, let client, let standing {
                 TaskBrowser(client: client, host: host, bot: contact.id, standing: standing,
-                            name: contact.alias.botDisplayName, icon: displayIcon)
+                            name: contact.alias.botDisplayName, icon: displayIcon, answered: $answeredRequests)
                     .id(standing)
             }
         }

@@ -25,6 +25,9 @@ EMPTY = dict(id="0190a000-0000-7000-8000-000000000003", name="notes", avatar="bl
 
 TASK = "0190a000-0000-7000-8000-000000000021"
 WORKER = "0190a000-0000-7000-8000-000000000031"
+REQUEST = "0190a000-0000-7000-8000-000000000041"
+DENIAL = dict(kind="answered", answer=dict(kind="choose", option="deny"))
+answered = set()
 
 
 def record_id(namespace, name):
@@ -32,17 +35,31 @@ def record_id(namespace, name):
 
 
 def task_frames():
+    pending = REQUEST not in answered
     job = dict(id=TASK, bot=BOTS[0]["id"], title="Check archive", phase="working",
-               needs_user=True, open_decisions=1, threads=[WORKER], journal_len=2, created_at=1, updated_at=2)
+               needs_user=pending, open_decisions=int(pending), threads=[WORKER], journal_len=2,
+               created_at=1, updated_at=2 if pending else 3)
     other = dict(job, id="0190a000-0000-7000-8000-000000000022", bot=BOTS[1]["id"],
-                 title="Other bot task", threads=[], journal_len=0)
+                 title="Other bot task", threads=[], journal_len=0, needs_user=False, open_decisions=0)
     # Shell rows arrive in ID order so the SDK can fold later upserts in place.
     shell = dict(kind="shell", projects=[], threads=[], decisions=[], bots=BOTS, tasks=[job, other])
     home = BOTS[0]["standing_thread"]
     detail = snapshot(dict(kind="thread", thread=home), BOTS, worker=WORKER)
     stream = detail["stream"]
-    stream["thread"]["role"] = dict(type="worker", bot=job["bot"], task=TASK, parent=home)
-    stream["thread"]["items"][1]["content"]["harness"]["text"] = "Worker verified the archive."
+    thread = stream["thread"]
+    thread["role"] = dict(type="worker", bot=job["bot"], task=TASK, parent=home)
+    thread["permission_mode"] = "approval_required"
+    thread["items"][1]["content"]["harness"]["text"] = "Worker verified the archive."
+    turn = thread["turns"][0]["id"]
+    details = dict(kind="approval", action="command", summary="Run swift test",
+                   options=[dict(id="allow", label="Allow once"), dict(id="deny", label="Deny")])
+    thread["requests"] = [dict(id=REQUEST, turn=turn, details=details, resolution=None if pending else DENIAL)]
+    if pending:
+        shell["decisions"] = [dict(request=REQUEST, task=TASK, thread=WORKER, project=thread["project"],
+                                   turn=turn, details=details, raised_at=2)]
+    else:
+        stream["version"] = 6
+        thread["last_activity_at"] = 3
     return shell, detail
 
 
@@ -78,6 +95,8 @@ def snapshot(target, bots, worker=None):
 
 
 async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False, task_flow=False):
+    management_sub = worker_sub = None
+
     def send(**payload):
         data = json.dumps(payload).encode()
         writer.write(len(data).to_bytes(4, "big") + data)
@@ -94,7 +113,7 @@ async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False,
             body = frame.get("body", {})
             if frame["type"] == "hello":
                 hello = dict(type="hello", protocol=1, log_id=LOG, server="fixture",
-                             role=role, heartbeat_ms=5000, high_water=5)
+                             role=role, heartbeat_ms=5000, high_water=6 if task_flow and REQUEST in answered else 5)
                 if "pair" in frame:
                     if not hmac.compare_digest(frame["pair"]["proof"], proof(b"client")):
                         send(type="error", code="invalid_code", message="Fixture rejected code")
@@ -124,8 +143,9 @@ async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False,
                     print("unexpected-management-inventory", flush=True)
                     break
                 shell, _ = task_frames()
+                management_sub = body["subscription"]
                 send(type="response", id=frame["id"], body=dict(kind="subscribed", resumed=False))
-                send(type="snapshot", subscription=body["subscription"], sequence=5, body=shell)
+                send(type="snapshot", subscription=management_sub, sequence=6 if REQUEST in answered else 5, body=shell)
             elif body.get("method") == "subscribe":
                 sub, target = body["subscription"], body["target"]
                 if task_flow and role == "operator" and (
@@ -134,9 +154,11 @@ async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False,
                 ):
                     # A paired general shell omits bots, tasks and management decisions.
                     shell, worker = task_frames()
-                    shell.update(bots=[], tasks=[])
+                    shell.update(bots=[], tasks=[], decisions=[])
+                    if target["kind"] == "thread":
+                        worker_sub = sub
                     send(type="response", id=frame["id"], body=dict(kind="subscribed", resumed=False))
-                    send(type="snapshot", subscription=sub, sequence=5,
+                    send(type="snapshot", subscription=sub, sequence=6 if REQUEST in answered else 5,
                          body=shell if target["kind"] == "shell" else worker)
                     await writer.drain()
                     continue
@@ -155,8 +177,28 @@ async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False,
                 print("unexpected-write", flush=True)
                 break
             elif task_flow and body.get("method") == "thread_command":
-                print("unexpected-task-write", flush=True)
-                break
+                # Cancelled confirmation must never send an allow. Only one exact denial is legal.
+                command_id = body.get("command_id")
+                try:
+                    version = UUID(str(command_id)).version
+                except ValueError:
+                    version = None
+                expected = dict(method="thread_command", thread=WORKER, command_id=command_id,
+                                command=dict(type="answer_request", request=REQUEST, answer=DENIAL["answer"]))
+                if (role != "operator" or frame["type"] != "request" or body != expected or version != 7
+                        or management_sub is None or worker_sub is None or REQUEST in answered):
+                    print("unexpected-task-write", flush=True)
+                    break
+                answered.add(REQUEST)
+                shell, _ = task_frames()
+                send(type="response", id=frame["id"], body=dict(kind="outcome", result="accepted", events=1, through=6))
+                send(type="event", subscription=worker_sub, previous=5, sequence=6,
+                     body=dict(kind="thread", command=command_id, recorded_at=3, version=6,
+                               event=dict(type="request_resolved", request=REQUEST,
+                                          turn=record_id(WORKER, "turn"), resolution=DENIAL)))
+                send(type="event", subscription=management_sub, previous=5, sequence=6,
+                     body=dict(kind="shell", changes=[dict(kind="decision_closed", request=REQUEST),
+                                                       dict(kind="task_upserted", task=shell["tasks"][0])]))
             elif body.get("method") == "thread_command" and role == "operator":
                 if body["thread"] != "0190a000-0000-7000-8000-000000000011" or body["command"]["message"]["text"] != "When is the next backup?":
                     break
@@ -171,6 +213,10 @@ async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False,
                 revoked.add(role)
                 break
             elif body.get("method") == "unsubscribe":
+                if body["subscription"] == management_sub:
+                    management_sub = None
+                if body["subscription"] == worker_sub:
+                    worker_sub = None
                 send(type="response", id=frame["id"], body=dict(kind="unsubscribed"))
             await writer.drain()
     except (asyncio.IncompleteReadError, ConnectionError):

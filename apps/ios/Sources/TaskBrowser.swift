@@ -14,6 +14,8 @@ struct TaskBrowser: View {
     let name: String
     let icon: String?
 
+    @Binding var answered: Set<Wire.RequestId>
+    @State private var inventory: LiveView<Wire.ShellSnapshot>?
     @Environment(\.dismiss) private var dismiss
     @State private var board: TaskBoard?
     @State private var path: [TaskRoute] = []
@@ -74,9 +76,10 @@ struct TaskBrowser: View {
                         .navigationTitle("Task").navigationBarTitleDisplayMode(.inline)
                     }
                 case .worker(let task, let thread):
-                    if let board, board.task(task)?.threads.contains(thread) == true {
+                    if let board, let inventory, board.task(task)?.threads.contains(thread) == true {
                         WorkerConversation(client: client, host: host, board: board,
-                                           task: task, thread: thread, name: name, icon: icon)
+                                           task: task, thread: thread, name: name, icon: icon,
+                                           standing: standing, inventory: inventory, answered: $answered)
                             .id(thread)
                     }
                 }
@@ -88,6 +91,7 @@ struct TaskBrowser: View {
     @MainActor private func follow() async {
         loading = true
         let view = await client.managementShell()
+        inventory = view
         defer { view.close() }
         for await state in view.updates {
             let connection = await client.status
@@ -147,6 +151,13 @@ private struct WorkerConversation: View {
     let thread: Wire.ThreadId
     let name: String
     let icon: String?
+    let standing: Wire.ThreadId
+    let inventory: LiveView<Wire.ShellSnapshot>
+    @Binding var answered: Set<Wire.RequestId>
+    @Environment(\.scenePhase) private var phase
+    @State private var worker: LiveView<ThreadState>?
+    @State private var outcome: String?
+    @State private var sending = false
     @State private var transcript: ThreadState?
     @State private var loading = true
 
@@ -160,13 +171,47 @@ private struct WorkerConversation: View {
                 ContentUnavailableView("Thread unavailable", systemImage: "bubble.left")
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if let transcript, phase == .active {
+                VStack {
+                    if let outcome { Text(verbatim: outcome).font(.callout) }
+                    if let worker, !sending,
+                       let approval = board.approval(transcript.stream, sync: .live, task: task, selected: thread),
+                       !answered.contains(approval.decision.request) {
+                        WorkerReview(approval: approval) { choice in
+                            submit(approval, choice: choice, worker: worker)
+                        }
+                        .id(approval)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .background(.regularMaterial)
+            }
+        }
         .navigationTitle("Worker thread")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: thread) { await follow() }
     }
 
+    @MainActor private func submit(_ approval: WorkerApproval, choice: WorkerApproval.Choice,
+                                   worker: LiveView<ThreadState>) {
+        guard !sending, phase == .active, let transcript,
+              board.approval(transcript.stream, sync: .live, task: task, selected: thread) == approval,
+              answered.insert(approval.decision.request).inserted else { return }
+        sending = true
+        outcome = "Sending answer…"
+        Task {
+            let result = await client.answerWorker(approval, choice: choice,
+                server: host.credentials.server, log: host.log, bot: board.bot, standing: standing,
+                shell: inventory, worker: worker)
+            sending = false
+            outcome = result.rawValue
+        }
+    }
+
     @MainActor private func follow() async {
         let view = await client.thread(thread)
+        worker = view
         defer { view.close() }
         for await state in view.updates {
             let connection = await client.status
@@ -184,5 +229,45 @@ private struct WorkerConversation: View {
             transcript = nil
             loading = false
         }
+    }
+}
+
+private struct WorkerReview: View {
+    let approval: WorkerApproval
+    let answer: (WorkerApproval.Choice) -> Void
+    @State private var selection: WorkerApproval.Choice?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: approval.action.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
+                .font(.headline)
+            ScrollView {
+                Text(verbatim: String(decoding: approval.summary, as: UTF8.self))
+                    .font(.body.monospaced()).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }.frame(maxHeight: 130)
+            if let selection {
+                HStack {
+                    Button("Cancel") { self.selection = nil }
+                        .accessibilityIdentifier("approval-cancel")
+                    Spacer()
+                    Button(selection == .allow ? "Confirm allow once" : "Confirm denial") {
+                        answer(selection)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("approval-confirm")
+                }
+            } else {
+                HStack {
+                    Button("Deny", role: .destructive) { selection = .deny }
+                        .accessibilityIdentifier("approval-deny")
+                    Spacer()
+                    Button("Allow once") { selection = .allow }
+                        .accessibilityIdentifier("approval-allow")
+                }
+            }
+        }
+        .buttonStyle(.bordered)
+        .padding()
     }
 }

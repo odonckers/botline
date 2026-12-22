@@ -471,6 +471,25 @@ final class ContactsUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Worker verified'")).firstMatch.waitForExistence(timeout: 8))
         let send = app.buttons["Send message"]
         XCTAssertFalse(send.exists && send.isHittable)
+        XCTAssertTrue(app.staticTexts["Run swift test"].waitForExistence(timeout: 5))
+        let allow = app.buttons["approval-allow"]
+        let deny = app.buttons["approval-deny"]
+        let cancel = app.buttons["approval-cancel"]
+        let confirm = app.buttons["approval-confirm"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        allow.tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertEqual(confirm.label, "Confirm allow once")
+        cancel.tap()
+        XCTAssertTrue(deny.waitForExistence(timeout: 5))
+        XCTAssertFalse(confirm.exists)
+        XCTAssertFalse(app.staticTexts["Answer accepted."].exists)
+        deny.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertEqual(confirm.label, "Confirm denial")
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["Answer accepted."].waitForExistence(timeout: 8))
+        XCTAssertFalse(allow.exists || deny.exists || confirm.exists)
     }
 
     @MainActor
