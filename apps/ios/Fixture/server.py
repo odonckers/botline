@@ -7,6 +7,7 @@ import ssl
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import UUID, uuid5
 
 TOKEN = "bdt_" + "a" * 64
 CODE = "0123456789ABCDEF"
@@ -26,31 +27,37 @@ TASK = "0190a000-0000-7000-8000-000000000021"
 WORKER = "0190a000-0000-7000-8000-000000000031"
 
 
+def record_id(namespace, name):
+    return str(uuid5(UUID(namespace), name))
+
+
 def task_frames():
     job = dict(id=TASK, bot=BOTS[0]["id"], title="Check archive", phase="working",
-               needs_user=True, open_decisions=1, threads=[WORKER], created_at=1, updated_at=2)
+               needs_user=True, open_decisions=1, threads=[WORKER], journal_len=2, created_at=1, updated_at=2)
     other = dict(job, id="0190a000-0000-7000-8000-000000000022", bot=BOTS[1]["id"],
-                 title="Other bot task", threads=[])
+                 title="Other bot task", threads=[], journal_len=0)
     shell = dict(kind="shell", projects=[], threads=[], decisions=[], bots=BOTS, tasks=[other, job])
     home = BOTS[0]["standing_thread"]
-    detail = snapshot(dict(kind="thread", thread=home), BOTS)
+    detail = snapshot(dict(kind="thread", thread=home), BOTS, worker=WORKER)
     stream = detail["stream"]
-    stream["id"] = stream["thread"]["id"] = WORKER
     stream["thread"]["role"] = dict(type="worker", bot=job["bot"], task=TASK, parent=home)
     stream["thread"]["items"][1]["content"]["harness"]["text"] = "Worker verified the archive."
     return shell, detail
 
 
-def snapshot(target, bots):
+def snapshot(target, bots, worker=None):
     if target["kind"] != "thread":
         raise ValueError("Contact flow must not read inventory")
-    tid = target["thread"]
-    summary = next(b for b in bots if b["standing_thread"] == tid)
-    turn = dict(id="t1", ordinal=1, prompt="i1", ran=True, state=dict(phase="running"),
+    home = target["thread"]
+    summary = next(b for b in bots if b["standing_thread"] == home)
+    tid = worker or home
+    turn_id = record_id(tid, "turn")
+    prompt = record_id(tid, "prompt")
+    turn = dict(id=turn_id, ordinal=1, prompt=prompt, ran=True, state=dict(phase="running"),
                 interrupt_requested=False, prompt_dropped=False)
     items = [
-        dict(id="i1", turn="t1", content=dict(user_message=dict(text="How did the backup go?" if summary["name"] == "chief" else "Hello it"))),
-        dict(id="i2", turn="t1", content=dict(harness=dict(kind="assistant_message",
+        dict(id=prompt, turn=turn_id, content=dict(user_message=dict(text="How did the backup go?" if summary["name"] == "chief" else "Hello it"))),
+        dict(id=record_id(tid, "answer"), turn=turn_id, content=dict(harness=dict(kind="assistant_message",
                                                           text="The overnight backup finished at 3:12 AM. All 842 photos are safe on the NAS."))),
     ]
     if summary["name"] == "it":
@@ -63,7 +70,7 @@ def snapshot(target, bots):
             "A small test now will save time when you need to find a particular shot.")
     if summary == EMPTY:
         items = []
-    thread = dict(id=tid, project="p", title="Fixture", profile="claude", model=dict(model="m"),
+    thread = dict(id=tid, project=record_id(LOG, "project"), title="Fixture", profile="claude", model=dict(model="m"),
                   permission_mode="auto", archived=False, created_at=1, last_activity_at=1,
                   role=dict(type="standing", bot=summary["id"]), turns=[turn] if items else [], items=items, requests=[])
     return dict(kind="thread", stream=dict(id=tid, version=5, thread=thread))
@@ -135,7 +142,8 @@ async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False,
                     thread_sub = sub
                     await asyncio.sleep(3 if target["thread"] == BOTS[1]["standing_thread"] else 0.5)
                     send(type="delta", subscription=sub, delta=dict(thread=target["thread"],
-                         item="i3", turn="t1", channel="assistant_text", text="I checked the archive too. Every file matches the original."))
+                         item=record_id(target["thread"], "update"), turn=record_id(target["thread"], "turn"),
+                         channel="assistant_text", text="I checked the archive too. Every file matches the original."))
             elif body.get("method") in ("configure", "read_bot_settings", "save_bot_settings") or (role == "observer" and body.get("method") == "thread_command"):
                 print("unexpected-write", flush=True)
                 break
@@ -149,7 +157,8 @@ async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False,
                 await asyncio.sleep(2)
                 send(type="response", id=frame["id"], body=dict(kind="outcome", result="accepted", events=1, through=6))
                 send(type="delta", subscription=thread_sub, delta=dict(thread=body["thread"],
-                     item="i4", turn="t1", channel="assistant_text", text="Message received"))
+                     item=record_id(body["thread"], "receipt"), turn=record_id(body["thread"], "turn"),
+                     channel="assistant_text", text="Message received"))
                 await writer.drain()
                 await asyncio.sleep(2)
                 revoked.add(role)

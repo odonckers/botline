@@ -81,7 +81,13 @@ struct TaskChecks {
                   let visible = TaskBoard(snapshot: snapshot, sync: .live, role: .operator,
                                           bot: chief.id, standing: home),
                   visible.tasks.count == 1, let task = visible.tasks.first,
-                  let id = task.threads.first else { fatalError("Invalid task fixture") }
+                  let id = task.threads.first, let thread = detail.stream.thread,
+                  let turn = thread.turns.first else { fatalError("Invalid task fixture") }
+            let ids = [thread.project.rawValue, turn.id.rawValue] + thread.items.map { $0.id.rawValue }
+            precondition(ids.allSatisfy { UUID(uuidString: $0) != nil })
+            precondition(Set(ids).count == ids.count)
+            precondition(thread.items.first?.id == turn.prompt)
+            precondition(thread.items.allSatisfy { $0.turn == turn.id })
             precondition(visible.accepts(detail.stream, sync: .live, task: task.id, selected: id))
             print("Decoded the operator shell and matched its task to the worker transcript.")
         }
