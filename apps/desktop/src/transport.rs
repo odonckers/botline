@@ -12,7 +12,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 const MAX_FRAME: usize = 16 * 1024 * 1024;
@@ -30,11 +30,13 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 pub struct Link {
     pub tx: mpsc::Sender<Value>,
     pub rx: mpsc::Receiver<Value>,
+    pub binding: Arc<OnceLock<[u8; 32]>>,
 }
 
 struct Inbox {
     frames: mpsc::SyncSender<Value>,
     wake: Option<Wake>,
+    binding: Arc<OnceLock<[u8; 32]>>,
 }
 
 impl Inbox {
@@ -51,13 +53,31 @@ pub fn start(route: String, wake: Option<Wake>) -> Link {
     let (tx, commands) = mpsc::channel();
     // Apply backpressure when the UI isn't draining streamed messages.
     let (frames, rx) = mpsc::sync_channel(32);
+    let binding = Arc::new(OnceLock::new());
+    let inbox = Inbox {
+        frames,
+        wake,
+        binding: binding.clone(),
+    };
     std::thread::spawn(move || {
-        let inbox = Inbox { frames, wake };
         if let Err(message) = connect(&route, commands, &inbox) {
             let _ = inbox.emit(json!({"type":"offline", "message":message}));
         }
     });
-    Link { tx, rx }
+    Link { tx, rx, binding }
+}
+
+// Compare the route and exact credential in memory without passing the token
+// to the UI. This is a continuity check, never an authentication mechanism.
+fn binding(route: &str, pin: &str, token: &str) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(route)
+        .chain_update([0])
+        .chain_update(pin)
+        .chain_update([0])
+        .chain_update(token)
+        .finalize()
+        .into()
 }
 
 fn connect(route: &str, commands: mpsc::Receiver<Value>, inbox: &Inbox) -> Result<()> {
@@ -65,6 +85,9 @@ fn connect(route: &str, commands: mpsc::Receiver<Value>, inbox: &Inbox) -> Resul
     if let Some(address) = route.strip_prefix("saved:") {
         let saved = pair::Saved::read(address, rune::credentials::Credentials::system())?;
         let stream = secure(&saved.address, saved.fingerprint.clone())?;
+        let _ = inbox
+            .binding
+            .set(binding(route, &saved.fingerprint, &saved.token));
         hello["token"] = saved.token.clone().into();
         return session(stream, hello, commands, inbox, Some(&saved));
     }
@@ -72,6 +95,7 @@ fn connect(route: &str, commands: mpsc::Receiver<Value>, inbox: &Inbox) -> Resul
         let (path, target) = tls.rsplit_once('#').ok_or(ROUTE)?;
         let (alias, address) = target.split_once('@').ok_or(ROUTE)?;
         let (fingerprint, token) = credentials(Path::new(path), alias)?;
+        let _ = inbox.binding.set(binding(route, &fingerprint, &token));
         let stream = secure(address, fingerprint)?;
         hello["token"] = token.into();
         return session(stream, hello, commands, inbox, None);
@@ -96,6 +120,7 @@ fn connect(route: &str, commands: mpsc::Receiver<Value>, inbox: &Inbox) -> Resul
         stream
             .set_write_timeout(Some(CONNECT))
             .map_err(|_| CLOSED)?;
+        let _ = inbox.binding.set(binding(route, "", ""));
         session(stream, hello, commands, inbox, None)
     }
     #[cfg(not(unix))]
@@ -463,6 +488,16 @@ fn session(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconnect_binding_changes_with_the_route_certificate_or_credential() {
+        let original = binding("saved:host", "pin", "token");
+        assert_eq!(original, binding("saved:host", "pin", "token"));
+        assert_ne!(original, binding("saved:other", "pin", "token"));
+        assert_ne!(original, binding("saved:host", "new", "token"));
+        assert_ne!(original, binding("saved:host", "pin", "other"));
+        assert_ne!(binding("/a", "", ""), binding("/b", "", ""));
+    }
 
     #[test]
     fn partial_and_coalesced_frames_keep_their_boundaries() {

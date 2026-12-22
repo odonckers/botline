@@ -37,13 +37,17 @@ def exercise(binary, role, home):
         f.write(f'\n[server]\nname="nas"\nlisten=["{address}"]\n')
     with (config / "bots/chief.toml").open("a") as f:
         f.write('contact="public"\n')
+    (config / "bots/scout.toml").write_text(
+        f'id="{uuid.uuid4()}"\ninstructions="Check changes."\ncontact="public"\n')
     child = None
     try:
         with lab.serving(binary, home, env):
-            bot, = json.loads(cli("bots", "--json"))
+            bots = json.loads(cli("bots", "--json"))
+            if len(bots) != 2 or not all(b["standing_thread"] for b in bots):
+                raise RuntimeError("expected two standing conversations")
             offer = json.loads(cli("pair", "--role", role, "--address", address, "--json"))
             settings = dict(os.environ, BOTLINE_ROUTE="", RUNE_CREDENTIALS="memory",
-                            BOTLINE_TEST_THREAD=bot["standing_thread"], BOTLINE_TEST_ROLE=role,
+                            BOTLINE_TEST_ROLE=role,
                             BOTLINE_TEST_ADDRESS=address, BOTLINE_TEST_SYNC=str(home))
             child = subprocess.Popen(["cargo", "test", "--locked", "--offline", "--bin", "botline",
                                       "--", "--ignored", "--exact", TEST, "--nocapture"],
@@ -61,7 +65,7 @@ def exercise(binary, role, home):
             resume("reopened")
             if child.wait(timeout=30) != 0 or json.loads(cli("devices", "--json")):
                 raise RuntimeError("revocation check failed")
-        print("Paired, restored the same thread and refused revoked access for", role)
+        print("Paired, reconnected to the second tab and refused revoked access for", role)
     finally:
         if child is not None and child.poll() is None:
             child.terminate()

@@ -585,6 +585,8 @@ pub fn root(s: &State, cx: &mut Cx<State>) -> El {
             "leave",
             if s.sample {
                 "Exit example"
+            } else if !s.session.connected {
+                "Change host"
             } else {
                 "Disconnect"
             },

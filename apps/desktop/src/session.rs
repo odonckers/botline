@@ -64,6 +64,19 @@ struct View {
     snapshot: Option<Value>,
 }
 
+// One explicit reconnect can restore a location, never a transcript, a
+// confirmation, or a command. Leaving the workspace discards it entirely.
+struct Location {
+    binding: [u8; 32],
+    server: String,
+    log: Uuid,
+    role: String,
+    sequence: u64,
+    bot: String,
+    thread: String,
+    task: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Session {
     pub wake: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -81,6 +94,9 @@ pub struct Session {
     pub bot: String,
     pub thread: String,
     link: Option<Link>,
+    log: Option<Uuid>,
+    high_water: u64,
+    resume: Option<Location>,
     next: u64,
     shell: View,
     chat: View,
@@ -97,7 +113,7 @@ pub struct Session {
 
 impl Session {
     pub fn connect(&mut self, route: String) {
-        self.disconnect();
+        self.stop("");
         self.paired = route.starts_with("tls:") || route.starts_with("saved:");
         self.status = "Connecting…".into();
         self.link = Some(transport::start(route, self.wake.clone()));
@@ -106,6 +122,28 @@ impl Session {
 
     pub fn disconnect(&mut self) {
         self.stop("");
+        self.resume = None;
+    }
+
+    fn location(&self) -> Option<Location> {
+        if !self.live || self.thread.is_empty() || self.server.is_empty() {
+            return None;
+        }
+        let task = if self.thread == self.standing() {
+            None
+        } else {
+            Some(self.owner(&self.thread)?.to_owned())
+        };
+        Some(Location {
+            binding: *self.link.as_ref()?.binding.get()?,
+            server: self.server.clone(),
+            log: self.log?,
+            sequence: self.high_water,
+            role: self.role.clone(),
+            bot: self.bot.clone(),
+            thread: self.thread.clone(),
+            task,
+        })
     }
 
     fn stop(&mut self, reason: &str) {
@@ -117,8 +155,10 @@ impl Session {
         } else {
             reason
         };
+        let resume = self.resume.take().or_else(|| self.location());
         *self = Self {
             wake,
+            resume,
             status: "Disconnected".into(),
             error: error.into(),
             ..Self::default()
@@ -420,6 +460,24 @@ impl Session {
                 }
                 self.role = frame["role"].as_str().unwrap().to_owned();
                 self.server = frame["server"].as_str().unwrap_or_default().to_owned();
+                self.log = frame["log_id"]
+                    .as_str()
+                    .and_then(|v| Uuid::parse_str(v).ok())
+                    .filter(|v| !v.is_nil());
+                self.high_water = frame["high_water"].as_u64().unwrap_or(0);
+                if let Some(loc) = &self.resume
+                    && (self.link.as_ref().and_then(|link| link.binding.get())
+                        != Some(&loc.binding)
+                        || self.server != loc.server
+                        || self.log != Some(loc.log)
+                        || self.role != loc.role
+                        || self.high_water < loc.sequence)
+                {
+                    self.stop(
+                        "Host, account or history changed. Choose Change host to start over.",
+                    );
+                    return;
+                }
                 if self.role == "observer" {
                     self.status = "Loading public contacts…".into();
                     self.directory = Some(self.next + 1);
@@ -485,6 +543,7 @@ impl Session {
                 }
                 let view = if shell { &self.shell } else { &self.chat };
                 let seq = frame["sequence"].as_u64();
+                self.high_water = self.high_water.max(seq.unwrap_or(0));
                 match kind {
                     "delta" if !shell => self.delta(&frame["delta"]),
                     "resync" => self.subscribe(shell, true),
@@ -595,6 +654,23 @@ impl Session {
         let previous_owner = self.owner(&self.thread).map(str::to_owned);
         self.bots = bots;
         self.all_tasks = tasks;
+        if let Some(loc) = &self.resume {
+            let bot = self.bots.iter().find(|b| b.id == loc.bot);
+            let owned = match &loc.task {
+                Some(task) => self
+                    .all_tasks
+                    .iter()
+                    .any(|t| t.bot == loc.bot && &t.id == task && t.threads.contains(&loc.thread)),
+                None => bot.is_some_and(|b| b.standing == loc.thread),
+            };
+            if bot.is_none() || !owned {
+                self.stop("The previous thread is unavailable. Choose Change host to start over.");
+                return;
+            }
+            let loc = self.resume.take().unwrap();
+            self.select_tab(&loc.bot, loc.task.map(|task| (task, loc.thread)));
+            return;
+        }
         if self.bots.is_empty() {
             self.bot.clear();
             self.thread.clear();
@@ -823,11 +899,15 @@ mod tests {
         let mut s = Session {
             connected: true,
             paired,
-            link: Some(Link { tx, rx }),
+            link: Some(Link {
+                tx,
+                rx,
+                binding: Arc::new(std::sync::OnceLock::from([1; 32])),
+            }),
             ..Session::default()
         };
         frames
-            .send(json!({"type":"hello","protocol":1,"role":role,"server":"nas"}))
+            .send(json!({"type":"hello","protocol":1,"role":role,"server":"nas","log_id":"0190a000-0000-7000-8000-000000000000","high_water":5}))
             .unwrap();
         assert!(s.poll());
         (s, frames, calls)
@@ -911,6 +991,126 @@ mod tests {
         ] {
             s.select_tab("chief", Some((task.to_owned(), thread.to_owned())));
             assert_eq!(s.thread, expected);
+        }
+    }
+
+    fn closed_worker() -> Session {
+        let (mut s, frames, _calls) = open_operator(true);
+        s.select_thread("worker");
+        s.receive(snapshot(s.chat.subscription, thread(true)));
+        assert!(s.can_decide());
+        frames.send(json!({"type":"offline"})).unwrap();
+        s.poll();
+        assert!(
+            !s.connected && s.thread.is_empty() && s.messages.is_empty() && s.approvals.is_empty()
+        );
+        s
+    }
+
+    fn reopen(s: &mut Session, hello: Value) -> (Sender<Value>, Receiver<Value>) {
+        let (tx, calls) = channel();
+        let (frames, rx) = channel();
+        s.link = Some(Link {
+            tx,
+            rx,
+            binding: Arc::new(std::sync::OnceLock::from([1; 32])),
+        });
+        s.connected = true;
+        s.paired = true;
+        s.receive(hello);
+        (frames, calls)
+    }
+
+    fn same_host() -> Value {
+        json!({"type":"hello","protocol":1,"role":"operator","server":"nas",
+            "log_id":"0190a000-0000-7000-8000-000000000000","high_water":5})
+    }
+
+    #[test]
+    fn reconnect_restores_only_the_location_after_fresh_management_and_thread_snapshots() {
+        let mut s = closed_worker();
+        let (_frames, calls) = reopen(&mut s, same_host());
+        assert_eq!(
+            calls.recv().unwrap()["body"]["method"],
+            "subscribe_management"
+        );
+        assert!(calls.try_recv().is_err() && s.thread.is_empty());
+        s.receive(snapshot(1, board()));
+        assert_eq!(calls.recv().unwrap()["body"]["target"]["thread"], "worker");
+        assert_eq!(calls.recv().unwrap()["type"], "credit");
+        assert!(s.messages.is_empty() && !s.can_decide());
+        s.receive(snapshot(2, thread(true)));
+        assert!(s.can_decide());
+        assert!(calls.try_recv().is_err());
+    }
+
+    #[test]
+    fn reconnect_does_not_expose_the_previous_location_to_a_changed_host() {
+        for (field, replacement) in [
+            ("server", json!("different")),
+            ("role", json!("observer")),
+            ("log_id", json!("0190a000-0000-7000-8000-000000000099")),
+            ("high_water", json!(4)),
+            ("high_water", Value::Null),
+        ] {
+            let mut s = closed_worker();
+            let mut hello = same_host();
+            hello[field] = replacement;
+            let (_frames, calls) = reopen(&mut s, hello);
+            assert!(!s.connected && calls.try_recv().is_err(), "{field}");
+        }
+    }
+
+    #[test]
+    fn reconnect_rejects_replaced_credentials_and_explicit_disconnect_forgets_the_thread() {
+        let mut s = closed_worker();
+        s.resume.as_mut().unwrap().binding = [2; 32];
+        let (_frames, calls) = reopen(&mut s, same_host());
+        assert!(!s.connected && calls.try_recv().is_err());
+        s.disconnect();
+        assert!(s.resume.is_none());
+        let (_frames, calls) = reopen(&mut s, same_host());
+        s.receive(snapshot(1, board()));
+        assert!(s.connected);
+        assert_eq!(
+            calls.recv().unwrap()["body"]["method"],
+            "subscribe_management"
+        );
+        assert_eq!(calls.recv().unwrap()["body"]["target"]["thread"], "home");
+    }
+
+    #[test]
+    fn reconnect_rejects_a_rollback_past_the_most_recent_live_event() {
+        let (mut s, _frames, _calls) = open_operator(true);
+        s.receive(
+            json!({"type":"event","subscription":1,"sequence":6,"previous":5,
+            "body":{"kind":"shell","changes":[]}}),
+        );
+        s.receive(json!({"type":"offline"}));
+        let (_frames, calls) = reopen(&mut s, same_host());
+        assert!(!s.connected && calls.try_recv().is_err());
+    }
+
+    #[test]
+    fn reconnect_refuses_changed_task_bot_and_thread_ownership() {
+        for field in ["id", "bot", "threads"] {
+            let mut s = closed_worker();
+            let (_frames, calls) = reopen(&mut s, same_host());
+            let mut different = board();
+            different["tasks"][0][field] = if field == "threads" {
+                json!(["different"])
+            } else {
+                json!("different")
+            };
+            s.receive(snapshot(1, different));
+            assert_eq!(
+                calls.recv().unwrap()["body"]["method"],
+                "subscribe_management"
+            );
+            assert!(
+                !s.connected && s.bot.is_empty() && calls.try_recv().is_err(),
+                "{field}"
+            );
         }
     }
 

@@ -50,7 +50,9 @@ Choose a bot tab and type in its standing conversation. Press Return or **Send**
 | Switch tab layout | Command + B | Ctrl + B |
 | Toggle tasks | Command + J | Ctrl + J |
 
-Only an exact, unresolved one-use botd approval shared by the current thread and decision queue offers **Allow once** or **Deny**. Read the request, choose an action, then confirm it. Review other request types in botui. Worker transcripts have no message composer. After an interruption reconnect explicitly and inspect history before deciding whether to resend anything. Botline never replays a write automatically. Reopen the desired bot or thread after a reconnect.
+Only an exact, unresolved one-use botd approval shared by the current thread and decision queue offers **Allow once** or **Deny**. Read the request, choose an action, then confirm it. Review other request types in botui. Worker transcripts have no message composer. After an interruption, choose **Reconnect** to return to the current bot or worker. Botline checks the route, credential, server, role, history and latest task ownership before reopening the thread. It loads fresh messages and decisions. A pending confirmation is discarded. Inspect history before deciding whether to resend anything. Botline never replays a write automatically.
+
+If the host changed or the thread is unavailable, choose **Change host** and check the connection before selecting a bot again. **Disconnect**, **Change host** and quitting the app forget the last location. Unsent drafts are cleared on any connection loss.
 
 ## Verify without a display
 

@@ -94,7 +94,7 @@ fn pair_and_restore() {
     let mut rt = App::new(spec()).headless_runtime((920., 580.), Env::new(false, 1.));
     assert!(!rune::credentials::Credentials::system().is_persistent());
     let role = std::env::var("BOTLINE_TEST_ROLE").unwrap();
-    let thread = std::env::var("BOTLINE_TEST_THREAD").unwrap();
+    let mut thread = String::new();
     let address = std::env::var("BOTLINE_TEST_ADDRESS").unwrap();
     let sync = std::path::PathBuf::from(std::env::var_os("BOTLINE_TEST_SYNC").unwrap());
     let mut invite = String::new();
@@ -123,7 +123,24 @@ fn pair_and_restore() {
     assert!(!rt.state.session.connected);
     assert_eq!(rt.state.route.text, address);
     for stage in ["paired", "reopened"] {
-        tap(&mut rt, "connect");
+        if stage == "paired" {
+            tap(&mut rt, "connect");
+            wait(&mut rt, "load both tabs", |s| {
+                s.session.bots.len() == 2 && !s.session.thread.is_empty()
+            });
+            let other = rt
+                .state
+                .session
+                .bots
+                .iter()
+                .find(|b| b.id != rt.state.session.bot)
+                .unwrap()
+                .clone();
+            thread = other.standing;
+            tap(&mut rt, &format!("bot-{}", other.id));
+        } else {
+            tap(&mut rt, "reconnect");
+        }
         wait(&mut rt, stage, |s| {
             s.session.live
                 && s.session.thread == thread
@@ -132,6 +149,14 @@ fn pair_and_restore() {
                 && !s.session.busy
         });
         assert_eq!(rt.state.session.can_send(), role == "operator");
+        if stage == "paired" && role == "operator" {
+            tap(&mut rt, "message");
+            rt.key(KeyEvent::from(Key::Text("unsent".into())));
+            rt.frame(0.03);
+            assert_eq!(rt.state.draft.text, "unsent");
+        } else {
+            assert!(rt.state.draft.text.is_empty());
+        }
         std::fs::write(sync.join(stage), b"ready").unwrap();
         let until = Instant::now() + Duration::from_secs(45);
         while rt.state.session.connected || !sync.join(format!("{stage}-done")).exists() {
@@ -140,9 +165,9 @@ fn pair_and_restore() {
             std::thread::sleep(Duration::from_millis(30));
         }
         assert!(rt.state.session.bots.is_empty() && rt.state.session.messages.is_empty());
-        tap(&mut rt, "leave");
+        assert!(rt.state.draft.text.is_empty() && rt.state.confirmation.is_none());
     }
-    tap(&mut rt, "connect");
+    tap(&mut rt, "reconnect");
     let deadline = Instant::now() + Duration::from_secs(12);
     while rt.state.session.connected {
         assert!(Instant::now() < deadline);
