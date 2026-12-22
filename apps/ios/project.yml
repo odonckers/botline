@@ -7,7 +7,7 @@ packages:
     path: ../shared/BotlineUI
   botd-sdk:
     url: https://github.com/odonckers/botd-sdk.git
-    revision: "7c83fe9642790fba83b613ad897805c70b5d6eb5"
+    revision: "37d9764f69be2b22ce2bf63fa8446fd3c72502a3"
 settings:
   GENERATE_INFOPLIST_FILE: YES
   SWIFT_VERSION: "5.0"

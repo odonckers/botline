@@ -87,7 +87,7 @@ struct TaskBrowser: View {
 
     @MainActor private func follow() async {
         loading = true
-        let view = await client.shell()
+        let view = await client.managementShell()
         defer { view.close() }
         for await state in view.updates {
             let connection = await client.status

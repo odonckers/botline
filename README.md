@@ -41,7 +41,7 @@ Leave the optional route probe disabled. Its adapter and the separate real-daemo
 
 Open a live operator conversation and tap Tasks. Tasks needing attention appear first. Select a task, then a worker thread to read its live transcript. Pending decisions are counts only. Return to the standing conversation to send messages. If the connection goes stale, reconnect and reopen Tasks. Observer contacts have no Tasks control.
 
-Opening Tasks subscribes to the host’s full operator inventory. The screen filters by bot and checks worker ownership before displaying messages. The server must enforce access to every subscription. Only use this feature with an account authorized to read that inventory.
+Opening Tasks requests the host’s full operator inventory through the explicit management subscription. This requires a daemon with `subscribe_management` support. Older hosts may return Tasks unavailable. The screen filters by bot and checks worker ownership before displaying messages. The server must enforce access to every subscription. Only use this feature with an account authorized to read that inventory.
 
 The standalone simulator checks above exercise task selection and worker ownership. For the UI checks, set UDID to a disposable booted iPhone simulator identifier and run from apps/ios in a disposable checkout.
 

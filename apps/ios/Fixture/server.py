@@ -120,15 +120,21 @@ async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False,
                         entries = [b for b in [*bots, *private] if body["address"] == b["name"] + "@fixture"]
                     send(type="response", id=frame["id"], body=dict(kind="contacts", entries=entries))
             elif body.get("method") == "subscribe_management":
-                print("unexpected-management-inventory", flush=True)
-                break
+                if not task_flow or role != "operator":
+                    print("unexpected-management-inventory", flush=True)
+                    break
+                shell, _ = task_frames()
+                send(type="response", id=frame["id"], body=dict(kind="subscribed", resumed=False))
+                send(type="snapshot", subscription=body["subscription"], sequence=5, body=shell)
             elif body.get("method") == "subscribe":
                 sub, target = body["subscription"], body["target"]
                 if task_flow and role == "operator" and (
                     target["kind"] == "shell" or
                     (target["kind"] == "thread" and target["thread"] == WORKER)
                 ):
+                    # A paired general shell omits bots, tasks and management decisions.
                     shell, worker = task_frames()
+                    shell.update(bots=[], tasks=[])
                     send(type="response", id=frame["id"], body=dict(kind="subscribed", resumed=False))
                     send(type="snapshot", subscription=sub, sequence=5,
                          body=shell if target["kind"] == "shell" else worker)
