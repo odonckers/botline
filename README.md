@@ -15,7 +15,7 @@ The lifecycle test requires a separate runtime prototype with PostgreSQL and bot
 
 ## iOS Simulator
 
-Use a booted disposable iPhone simulator for the standalone checks. Run the shell natively on the Mac so the app, SDK objects and fixture executables all match the simulator architecture. CI checks Apple silicon and Intel independently. Pass its UDID instead of booted if more than one is running.
+Use a booted disposable iPhone simulator for the standalone checks. Run the shell natively on the Mac so the app, SDK objects and fixture executables all match the simulator architecture. CI checks Apple silicon and Intel independently using the same SHA-256 verified XcodeGen 2.49.1 release. Pass its UDID instead of booted if more than one is running.
 
 ```sh
 (

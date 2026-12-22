@@ -25,12 +25,16 @@ jobs:
         with:
           persist-credentials: false
       - name: Generate the Xcode project
-        env:
-          HOMEBREW_NO_ANALYTICS: "1"
         run: |
           xcodebuild -version
-          command -v xcodegen || brew install xcodegen
-          xcodegen generate
+          # Use the universal release on both hosts. Homebrew has no Intel bottle.
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$archive"
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
           mkdir -p .build
       - name: Build Release and Debug for the native simulator
         run: |
