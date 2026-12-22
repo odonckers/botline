@@ -111,19 +111,21 @@ final class ContactsUITests: XCTestCase {
     private func pairHost(_ app: XCUIApplication, port: Int) {
         app.buttons["Pair host"].tap()
         XCTAssertTrue(app.navigationBars["Pair Botline"].waitForExistence(timeout: 5))
-        if port == 46173 { capture("Pairing") }
+        let alias = app.textFields["alias"]
         if port == 46173 {
+            capture("Pairing")
             let address = app.textFields["address"]
             address.tap()
             address.typeText("127.0.0.1:46173")
             XCTAssertTrue(app.staticTexts["Pairing required"].waitForExistence(timeout: 4))
             XCTAssertFalse(app.buttons["Pair"].isEnabled)
+            // Use the keyboard's Next action when the form scrolls behind it.
+            address.typeText("\n")
+        } else {
+            alias.tap()
         }
-        let alias = app.textFields["alias"]
-        alias.tap()
-        alias.typeText("nas")
+        alias.typeText("nas\n")
         let link = app.secureTextFields["uri"]
-        link.tap()
         link.typeText("botd-pair://127.0.0.1:\(port)?code=0123456789ABCDEF&fp=" + fixturePin)
         app.buttons["Pair"].tap()
         let add = app.buttons["add-nas"]
