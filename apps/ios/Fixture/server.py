@@ -36,7 +36,8 @@ def task_frames():
                needs_user=True, open_decisions=1, threads=[WORKER], journal_len=2, created_at=1, updated_at=2)
     other = dict(job, id="0190a000-0000-7000-8000-000000000022", bot=BOTS[1]["id"],
                  title="Other bot task", threads=[], journal_len=0)
-    shell = dict(kind="shell", projects=[], threads=[], decisions=[], bots=BOTS, tasks=[other, job])
+    # Shell rows arrive in ID order so the SDK can fold later upserts in place.
+    shell = dict(kind="shell", projects=[], threads=[], decisions=[], bots=BOTS, tasks=[job, other])
     home = BOTS[0]["standing_thread"]
     detail = snapshot(dict(kind="thread", thread=home), BOTS, worker=WORKER)
     stream = detail["stream"]

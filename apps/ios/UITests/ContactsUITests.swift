@@ -133,6 +133,8 @@ final class ContactsUITests: XCTestCase {
         XCTAssertTrue(candidate.waitForExistence(timeout: 10))
         XCTAssertEqual(candidate.label, "Chief")
         candidate.tap()
+        // Saving waits for a second lookup on the paired connection.
+        XCTAssertTrue(contact(app, host: nasID, bot: chief).waitForExistence(timeout: 10))
     }
 
     @MainActor

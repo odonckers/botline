@@ -90,15 +90,15 @@ struct TaskBrowser: View {
         let view = await client.shell()
         defer { view.close() }
         for await state in view.updates {
-            let hello = await client.hello
+            let connection = await client.status
             guard !Task.isCancelled else { return }
-            guard host.accepts(hello), hello?.role == .operator else {
+            guard case .connected(let hello) = connection, host.accepts(hello), hello.role == .operator else {
                 board = nil
                 path = []
                 loading = false
                 return
             }
-            board = TaskBoard(snapshot: state.value, sync: state.sync, role: hello?.role,
+            board = TaskBoard(snapshot: state.value, sync: state.sync, role: hello.role,
                               bot: bot, standing: standing)
             loading = state.sync == .syncing
             path = Array(path.prefix { route in
@@ -169,9 +169,9 @@ private struct WorkerConversation: View {
         let view = await client.thread(thread)
         defer { view.close() }
         for await state in view.updates {
-            let hello = await client.hello
+            let connection = await client.status
             guard !Task.isCancelled else { return }
-            guard host.accepts(hello), hello?.role == .operator else {
+            guard case .connected(let hello) = connection, host.accepts(hello), hello.role == .operator else {
                 transcript = nil
                 loading = false
                 return

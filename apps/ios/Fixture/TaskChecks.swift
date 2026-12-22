@@ -89,7 +89,16 @@ struct TaskChecks {
             precondition(thread.items.first?.id == turn.prompt)
             precondition(thread.items.allSatisfy { $0.turn == turn.id })
             precondition(visible.accepts(detail.stream, sync: .live, task: task.id, selected: id))
-            print("Decoded the operator shell and matched its task to the worker transcript.")
+            var progress = task
+            progress.doing = "Checking the manifest"
+            progress.updatedAt += 1
+            let updated = applyShellChanges(snapshot, [.taskUpserted(.init(task: progress))])
+            precondition(updated.tasks?.map(\.id) == snapshot.tasks?.map(\.id))
+            let refreshed = TaskBoard(snapshot: updated, sync: .live, role: .operator,
+                                      bot: chief.id, standing: home)
+            precondition(refreshed?.tasks == [progress])
+            precondition(refreshed?.accepts(detail.stream, sync: .live, task: task.id, selected: id) == true)
+            print("Decoded the operator shell and retained the worker transcript across a task update.")
         }
         print("Task checks passed for ordering, authority, removal, identity and worker ownership.")
     }

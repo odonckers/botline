@@ -1,0 +1,63 @@
+name: iOS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/ios
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Generate the Xcode project
+        env:
+          HOMEBREW_NO_ANALYTICS: "1"
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          mkdir -p .build
+      - name: Build Release and Debug for Apple silicon
+        run: |
+          for config in Release Debug; do
+            xcodebuild -project Botd.xcodeproj -scheme Botd -configuration "$config" \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/botd-ios-derived" \
+              ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+          done
+      - name: Run simulator checks and operator and observer UI tests
+        run: |
+          device=$(xcrun simctl list devices available --json | python3 -c '
+          import json, re, sys
+
+          candidates = []
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              match = re.fullmatch(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-(\d+(?:-\d+)*)", runtime)
+              if not match:
+                  continue
+              version = tuple(map(int, match[1].split("-")))
+              for device in devices:
+                  if version >= (17,) and device["name"].startswith("iPhone ") and device["isAvailable"]:
+                      candidates.append((version, device["name"], device["udid"]))
+          if not candidates:
+              sys.exit("No available iPhone simulator with iOS 17 or later")
+          version, model, udid = max(candidates)
+          print(model, "iOS", ".".join(map(str, version)), file=sys.stderr)
+          print(udid)
+          ')
+          xcrun simctl bootstatus "$device" -b
+          export TMPDIR="$RUNNER_TEMP"
+          bash Fixture/simulator-checks.sh "$device"
+          bash Fixture/test.sh "platform=iOS Simulator,id=$device" \
+            -only-testing:BotdUITests/ContactsUITests/testOperatorOpensOnlyTheSelectedBotsWorker \
+            -only-testing:BotdUITests/ContactsUITests/testPairedHostsSurviveRelaunchAndRouteToTheirOwnThreads

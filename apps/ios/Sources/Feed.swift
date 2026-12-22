@@ -335,6 +335,7 @@ struct Feed: View {
     }
 
     private func follow() async {
+        showingTasks = false
         status = "Connecting…"
         failure = nil
         threadFailure = nil
@@ -350,6 +351,7 @@ struct Feed: View {
             client = connection
             for await change in await connection.statusUpdates() {
                 guard !Task.isCancelled, client === connection else { return }
+                showingTasks = false
                 bots = []
                 exact = nil
                 lookupIssue = nil
