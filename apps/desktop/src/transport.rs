@@ -522,6 +522,9 @@ mod tests {
                 Err(e) => panic!("local connection failed: {e}"),
             }
         };
+        // BSD sockets can inherit the listener's nonblocking flag on accept.
+        // Wait for the client to close before asserting EOF, bounded by the timeout.
+        server.set_nonblocking(false).unwrap();
         server.set_read_timeout(Some(wait)).unwrap();
         let mut receive = || {
             let mut header = [0; 4];
