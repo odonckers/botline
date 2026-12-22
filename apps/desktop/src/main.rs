@@ -19,7 +19,7 @@ struct State {
     tasks_open: bool,
     sidebar: bool,
     drafts: std::collections::HashMap<(String, String), TextEdit>,
-    confirmation: Option<(String, String, String, String, bool)>,
+    confirmation: Option<(String, session::Approval, bool)>,
     sample: bool,
 }
 
@@ -86,14 +86,10 @@ impl State {
         {
             self.clear_input();
         }
-        if let Some((thread, id, title, detail, _)) = &self.confirmation
+        if let Some((thread, request, _)) = &self.confirmation
             && (!self.session.can_decide()
                 || &self.session.thread != thread
-                || !self
-                    .session
-                    .approvals
-                    .iter()
-                    .any(|a| &a.id == id && &a.title == title && &a.detail == detail))
+                || !self.session.approvals.contains(request))
         {
             self.confirmation = None;
         }
@@ -102,11 +98,11 @@ impl State {
 
     fn confirm(&mut self) {
         self.poll();
-        if let Some((_, id, _, _, allow)) = self.confirmation.take()
+        if let Some((_, request, allow)) = self.confirmation.take()
             && !self.sample
             && self.session.can_decide()
         {
-            self.session.decide(&id, allow);
+            self.session.decide(&request.id, allow);
         }
     }
 

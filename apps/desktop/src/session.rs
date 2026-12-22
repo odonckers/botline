@@ -1005,4 +1005,57 @@ mod tests {
         s.receive(json!({"type":"resync","subscription":s.chat.subscription}));
         assert!(!s.can_send() && s.messages.is_empty());
     }
+
+    #[test]
+    fn native_controls_require_separate_confirmation_for_the_same_turn() {
+        use rune::{Env, Runtime};
+        fn click(rt: &mut Runtime<crate::State>, name: &str) {
+            let (x, y) = rt.find(name).unwrap_or_else(|| panic!("missing {name}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            for _ in 0..30 {
+                rt.frame(1. / 60.);
+            }
+        }
+        for allow in [true, false] {
+            let (mut session, _frames, calls) = open_operator(false);
+            session.select_thread("worker");
+            session.receive(snapshot(session.chat.subscription, thread(true)));
+            let _ = calls.try_iter().count();
+            let state = crate::State {
+                workspace: true,
+                session,
+                ..Default::default()
+            };
+            let mut rt = Runtime::new(state, crate::view::root, (970., 620.), Env::new(false, 1.));
+            rt.frame(0.);
+            let action = format!("decision-{allow}-req");
+            click(&mut rt, &action);
+            assert!(rt.state.confirmation.is_some() && calls.try_recv().is_err());
+            click(&mut rt, "cancel");
+            assert!(rt.state.confirmation.is_none() && calls.try_recv().is_err());
+            click(&mut rt, &action);
+            click(&mut rt, "confirm");
+            let sent = calls.try_recv().unwrap();
+            assert_eq!(
+                sent["body"]["command"]["answer"]["option"],
+                if allow { "allow" } else { "deny" }
+            );
+            assert!(calls.try_recv().is_err());
+        }
+        let (mut session, _frames, calls) = open_operator(false);
+        session.select_thread("worker");
+        session.receive(snapshot(session.chat.subscription, thread(true)));
+        let _ = calls.try_iter().count();
+        let original = session.approvals[0].clone();
+        session.approvals[0].turn = "another".into();
+        let mut state = crate::State {
+            workspace: true,
+            confirmation: Some(("worker".into(), original, true)),
+            session,
+            ..Default::default()
+        };
+        state.confirm();
+        assert!(state.confirmation.is_none() && calls.try_recv().is_err());
+    }
 }

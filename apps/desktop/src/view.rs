@@ -731,8 +731,8 @@ fn conversation(s: &State, t: Palette) -> El {
             .child(label(&a.detail, 14., 460., t.ink).w_full().wrap());
         if !s.sample && session.can_decide() {
             let mut actions = row().gap(9.);
-            if let Some((_, pending, _, _, allow)) = &s.confirmation
-                && pending == &id
+            if let Some((_, pending, allow)) = &s.confirmation
+                && pending == a
             {
                 actions = actions
                     .child(button(
@@ -751,13 +751,7 @@ fn conversation(s: &State, t: Palette) -> El {
                     }));
             } else {
                 for (allow, title) in [(false, "Deny"), (true, "Allow once")] {
-                    let selected = (
-                        session.thread.clone(),
-                        id.clone(),
-                        a.title.clone(),
-                        a.detail.clone(),
-                        allow,
-                    );
+                    let selected = (session.thread.clone(), a.clone(), allow);
                     actions = actions.child(
                         el().key(format!("decision-{allow}-{id}"))
                             .role("button")
