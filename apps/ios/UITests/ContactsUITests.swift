@@ -97,14 +97,31 @@ final class ContactsUITests: XCTestCase {
         capture("SavedMatch")
         app.buttons.matching(NSPredicate(format: "identifier == %@", "matched-\(nasID)-\(chief)")).firstMatch.tap()
         XCTAssertTrue(textContaining("overnight backup").waitForExistence(timeout: 12))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons["Cancel"].tap()
+        // The Contacts bar is still in the hierarchy behind the pairing sheet.
+        let back = app.navigationBars["Chief"].buttons.element(boundBy: 0)
+        waitForInteraction(back)
+        back.tap()
+        let cancel = app.navigationBars["Pair Botline"].buttons["Cancel"]
+        waitForInteraction(cancel)
+        cancel.tap()
+        waitForInteraction(pair)
         pair.tap()
         let uri = app.secureTextFields["uri"]
         XCTAssertTrue(uri.waitForExistence(timeout: 5))
         uri.tap()
         uri.typeText("invalid")
         XCTAssertTrue(textContaining("Invalid pairing link").waitForExistence(timeout: 5))
+    }
+
+    // SwiftUI exposes the destination to accessibility before the outgoing
+    // sheet or navigation transition has finished receiving touches.
+    @MainActor
+    private func waitForInteraction(_ element: XCUIElement, timeout: TimeInterval = 15,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        let ready = NSPredicate(format: "exists == true AND hittable == true AND enabled == true")
+        let condition = XCTNSPredicateExpectation(predicate: ready, object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [condition], timeout: timeout), .completed,
+                       "Control unavailable after transition: \(element.identifier)", file: file, line: line)
     }
 
     @MainActor
@@ -129,14 +146,15 @@ final class ContactsUITests: XCTestCase {
         link.typeText("botd-pair://127.0.0.1:\(port)?code=0123456789ABCDEF&fp=" + fixturePin)
         app.buttons["Pair"].tap()
         let add = app.buttons["add-nas"]
-        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.navigationBars["Pair Botline"].waitForNonExistence(timeout: 15))
+        waitForInteraction(add)
         add.tap()
         let candidate = app.buttons["candidate-" + chief]
-        XCTAssertTrue(candidate.waitForExistence(timeout: 10))
+        waitForInteraction(candidate)
         XCTAssertEqual(candidate.label, "Chief")
         candidate.tap()
         // Saving waits for a second lookup on the paired connection.
-        XCTAssertTrue(contact(app, host: nasID, bot: chief).waitForExistence(timeout: 10))
+        waitForInteraction(contact(app, host: nasID, bot: chief))
     }
 
     @MainActor
@@ -460,8 +478,12 @@ final class ContactsUITests: XCTestCase {
         app.launch()
         pairHost(app, port: 46179)
         contact(app, host: nasID, bot: chief).tap()
+        // Tasks become available only after both contact resolution and a live
+        // snapshot for the selected bot's standing thread.
+        let transcript = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'overnight backup'")).firstMatch
+        XCTAssertTrue(transcript.waitForExistence(timeout: 30))
         let tasks = app.buttons["contact-tasks"]
-        XCTAssertTrue(tasks.waitForExistence(timeout: 10))
+        waitForInteraction(tasks)
         tasks.tap()
         let job = app.descendants(matching: .any)["task-0190a000-0000-7000-8000-000000000021"]
         XCTAssertTrue(job.waitForExistence(timeout: 8))

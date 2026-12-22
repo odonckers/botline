@@ -357,6 +357,7 @@ struct PairHost: View {
                     })
                     BotlineField("Pairing link", focused: focus == .link) {
                         SecureField("botd-pair://…", text: $link)
+                            .textContentType(.oneTimeCode)
                             .accessibilityIdentifier("uri")
                             .focused($focus, equals: .link).onChange(of: link) { problem = nil }
                     }
