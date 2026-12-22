@@ -45,10 +45,10 @@ For a pending one-use approval, review the action and full summary in the worker
 
 Opening Tasks requests the host’s full operator inventory through the explicit management subscription. This requires a daemon with `subscribe_management` support. Older hosts may return Tasks unavailable. The screen filters by bot and checks worker ownership before displaying messages. The server must enforce access to every subscription. Only use this feature with an account authorized to read that inventory.
 
-The standalone simulator checks above exercise task selection, worker ownership and approval eligibility. For the UI checks, set UDID to a disposable booted iPhone simulator identifier and run from apps/ios in a disposable checkout.
+The standalone simulator checks above exercise task selection, worker ownership and approval eligibility. The focused run checks the Xcode result bundle for two passing tests with zero skips and requires the fixture to accept exactly one worker denial. For the UI checks, set UDID to a disposable booted iPhone simulator identifier and run from apps/ios in a disposable checkout.
 
 ```sh
-bash Fixture/test.sh "platform=iOS Simulator,id=${UDID:?}" \
+BOTLINE_FOCUSED_UI=1 bash Fixture/test.sh "platform=iOS Simulator,id=${UDID:?}" \
   -only-testing:BotdUITests/ContactsUITests/testOperatorOpensOnlyTheSelectedBotsWorker \
   -only-testing:BotdUITests/ContactsUITests/testPairedHostsSurviveRelaunchAndRouteToTheirOwnThreads
 ```

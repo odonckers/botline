@@ -190,6 +190,7 @@ async def handle(reader, writer, pin, role, bots=BOTS, private=(), legacy=False,
                     print("unexpected-task-write", flush=True)
                     break
                 answered.add(REQUEST)
+                print('accepted-worker-denial', flush=True)
                 shell, _ = task_frames()
                 send(type="response", id=frame["id"], body=dict(kind="outcome", result="accepted", events=1, through=6))
                 send(type="event", subscription=worker_sub, previous=5, sequence=6,

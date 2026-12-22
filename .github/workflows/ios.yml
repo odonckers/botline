@@ -58,6 +58,6 @@ jobs:
           xcrun simctl bootstatus "$device" -b
           export TMPDIR="$RUNNER_TEMP"
           bash Fixture/simulator-checks.sh "$device"
-          bash Fixture/test.sh "platform=iOS Simulator,id=$device" \
+          BOTLINE_FOCUSED_UI=1 bash Fixture/test.sh "platform=iOS Simulator,id=$device" \
             -only-testing:BotdUITests/ContactsUITests/testOperatorOpensOnlyTheSelectedBotsWorker \
             -only-testing:BotdUITests/ContactsUITests/testPairedHostsSurviveRelaunchAndRouteToTheirOwnThreads
