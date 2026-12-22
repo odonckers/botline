@@ -30,10 +30,11 @@ Connecting as an operator requests the full management inventory. The server mus
 
 ## Work with a bot
 
-Choose a bot tab and type in its standing conversation. Press Return or **Send** once. Use the right pane to inspect tasks and open worker threads. **Back to chat** returns to the bot's standing conversation. Switching tabs or threads keeps unsent drafts in memory for that connection. Disconnecting clears them. With more than five bots the tabs use the sidebar.
+Choose a bot tab and type in its standing conversation. Press Return or **Send** once. Use the right pane to inspect tasks and open worker threads. **Back to chat** returns to the bot's standing conversation. Each tab remembers its worker thread while the same task still owns it. Switching tabs or threads keeps unsent drafts in memory for that connection. Disconnecting clears them. With more than five bots the tabs use the sidebar.
 
 | Action | macOS | Windows and Linux |
 |---|---|---|
+| Next or previous bot | Control + Tab or Control + Shift + Tab | Ctrl + Tab or Ctrl + Shift + Tab |
 | Select a bot | Command + 1–9 | Ctrl + 1–9 |
 | Switch tab layout | Command + B | Ctrl + B |
 | Toggle tasks | Command + J | Ctrl + J |

@@ -217,7 +217,11 @@ impl Session {
         }
     }
 
-    pub fn select_bot(&mut self, id: &str) {
+    fn select_bot(&mut self, id: &str) {
+        self.select_tab(id, None);
+    }
+
+    pub fn select_tab(&mut self, id: &str, previous: Option<(String, String)>) {
         if !self.live {
             return;
         }
@@ -234,6 +238,11 @@ impl Session {
                 self.resolve(None);
             }
             return;
+        }
+        if let Some((task, thread)) = previous
+            && self.owner(&thread) == Some(&task)
+        {
+            self.thread = thread;
         }
         self.subscribe(false, false);
     }
@@ -889,6 +898,20 @@ mod tests {
         let sent = calls.recv().unwrap();
         assert_eq!(sent["body"]["command"]["message"]["text"], "new message");
         assert!(s.busy && calls.try_recv().is_err());
+    }
+
+    #[test]
+    fn restoring_a_tab_requires_the_same_bot_task_and_thread() {
+        let (mut s, _frames, _calls) = open_operator(true);
+        for (task, thread, expected) in [
+            ("one", "worker", "worker"),
+            ("two", "worker", "home"),
+            ("two", "foreign", "home"),
+            ("one", "removed", "home"),
+        ] {
+            s.select_tab("chief", Some((task.to_owned(), thread.to_owned())));
+            assert_eq!(s.thread, expected);
+        }
     }
 
     #[test]

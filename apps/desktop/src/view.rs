@@ -259,10 +259,27 @@ fn select(s: &mut State, id: &str) {
             .insert(key, std::mem::replace(&mut s.draft, TextEdit::new("")));
     }
     s.clear_input();
+    // Remember a location only. Recheck its owner against the current inventory
+    // before subscribing again. Never restore a transcript or approval from a tab.
+    if let Some(task) = s
+        .session
+        .tasks
+        .iter()
+        .find(|t| t.threads.contains(&s.session.thread))
+    {
+        s.workers.insert(
+            s.session.bot.clone(),
+            (task.id.clone(), s.session.thread.clone()),
+        );
+    }
+    let previous = s.workers.remove(id);
     if s.sample {
         example_bot(s, id);
+        if let Some((_, thread)) = previous {
+            example_thread(s, &thread);
+        }
     } else {
-        s.session.select_bot(id);
+        s.session.select_tab(id, previous);
     }
     if let Some(saved) = s
         .drafts
@@ -273,17 +290,27 @@ fn select(s: &mut State, id: &str) {
 }
 
 pub fn shortcut(s: &mut State, e: &KeyEvent) -> bool {
-    if !s.workspace || !e.mods.cmd || e.mods.alt {
+    if !s.workspace || e.mods.alt {
         return false;
     }
-    let Key::Text(key) = &e.key else {
+    if e.key == Key::Tab && e.mods.ctrl && !e.mods.logo {
+        let bots = &s.session.bots;
+        let Some(index) = bots.iter().position(|b| b.id == s.session.bot) else {
+            return false;
+        };
+        let step = if e.mods.shift { bots.len() - 1 } else { 1 };
+        let next = bots[(index + step) % bots.len()].id.clone();
+        select(s, &next);
+        return true;
+    }
+    if !e.mods.cmd || e.mods.shift {
         return false;
-    };
-    match key.to_ascii_lowercase().as_str() {
-        "b" => s.sidebar = !s.sidebar,
-        "j" => s.tasks_open = !s.tasks_open,
-        digit if matches!(digit, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") => {
-            let index = (digit.as_bytes()[0] - b'1') as usize;
+    }
+    match e.key {
+        Key::Command('b') if s.session.bots.len() <= 5 => s.sidebar = !s.sidebar,
+        Key::Command('j') => s.tasks_open = !s.tasks_open,
+        Key::Command(digit @ '1'..='9') => {
+            let index = (digit as u8 - b'1') as usize;
             let Some(bot) = s.session.bots.get(index) else {
                 return false;
             };

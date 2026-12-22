@@ -18,6 +18,7 @@ struct State {
     draft: TextEdit,
     tasks_open: bool,
     sidebar: bool,
+    workers: std::collections::HashMap<String, (String, String)>,
     drafts: std::collections::HashMap<(String, String), TextEdit>,
     confirmation: Option<(String, session::Approval, bool)>,
     sample: bool,
@@ -36,6 +37,7 @@ impl Default for State {
             draft: TextEdit::new(""),
             tasks_open: true,
             sidebar: false,
+            workers: Default::default(),
             drafts: Default::default(),
             confirmation: None,
             sample: false,
@@ -53,6 +55,7 @@ impl State {
         let prefix = if self.remote { "tls:" } else { "" };
         self.session.connect(format!("{prefix}{route}"));
         self.workspace = true;
+        self.workers.clear();
         self.drafts.clear();
         self.clear_input();
     }
@@ -63,6 +66,7 @@ impl State {
         self.session = Session::default();
         self.session.wake = wake;
         self.workspace = false;
+        self.workers.clear();
         self.drafts.clear();
         self.sample = false;
         self.clear_input();
@@ -79,6 +83,10 @@ impl State {
         }
         let before = (self.session.bot.clone(), self.session.thread.clone());
         let changed = self.session.poll();
+        if changed && !self.session.connected {
+            self.workers.clear();
+            self.drafts.clear();
+        }
         if changed
             && (!self.session.connected
                 || before.0 != self.session.bot
@@ -167,6 +175,9 @@ mod tests {
             assert!(rt.find("send").is_none());
             tap(&mut rt, "worker-Clover-worker-0");
             assert_eq!(rt.state.session.thread, "Clover-worker-0");
+            tap(&mut rt, "bot-Atlas");
+            tap(&mut rt, "bot-Clover");
+            assert_eq!(rt.state.session.thread, "Clover-worker-0");
             tap(&mut rt, "home");
             assert_eq!(rt.state.session.thread, "Clover-home");
             tap(&mut rt, "tasks");
@@ -186,21 +197,43 @@ mod tests {
     }
 
     #[test]
+    fn cycle_tabs_wraps_and_leaves_plain_tab_for_focus() {
+        let mut state = State::default();
+        view::sample(&mut state);
+        let mut event = rune::KeyEvent {
+            key: rune::Key::Tab,
+            mods: rune::Mods::NONE,
+        };
+        assert!(!view::shortcut(&mut state, &event));
+        event.mods.ctrl = true;
+        event.mods.shift = true;
+        assert!(view::shortcut(&mut state, &event));
+        assert_eq!(state.session.bot, "Fern");
+        event.mods.shift = false;
+        assert!(view::shortcut(&mut state, &event));
+        assert_eq!(state.session.bot, "Clover");
+    }
+
+    #[test]
     fn native_tab_shortcuts_keep_drafts_scoped_to_their_bot() {
         let mut state = State::default();
         view::sample(&mut state);
         state.draft = TextEdit::new("Clover only");
-        let shortcut = |value: &str| rune::KeyEvent {
-            key: rune::Key::Text(value.to_owned()),
+        let shortcut = |value: char| rune::KeyEvent {
+            key: rune::Key::Command(value),
             mods: rune::Mods::CMD,
         };
-        assert!(view::shortcut(&mut state, &shortcut("2")));
+        assert!(view::shortcut(&mut state, &shortcut('b')));
+        assert!(state.sidebar);
+        assert!(view::shortcut(&mut state, &shortcut('j')));
+        assert!(!state.tasks_open);
+        assert!(view::shortcut(&mut state, &shortcut('2')));
         assert_eq!(state.session.bot, "Atlas");
         assert!(state.draft.text.is_empty());
-        assert!(view::shortcut(&mut state, &shortcut("1")));
+        assert!(view::shortcut(&mut state, &shortcut('1')));
         assert_eq!(state.draft.text, "Clover only");
         state.leave();
         assert!(state.drafts.is_empty());
-        assert!(!view::shortcut(&mut state, &shortcut("3")));
+        assert!(!view::shortcut(&mut state, &shortcut('3')));
     }
 }
