@@ -1,6 +1,6 @@
 # Botline desktop preview
 
-A native [Rune](https://github.com/anomalyco/rune) client for macOS, Linux and Windows. It uses botd protocol 1 on a private Unix socket or a previously paired TLS connection. No server starts automatically. The app never asks for a password or a token.
+A native [Rune](https://github.com/anomalyco/rune) client for macOS, Linux and Windows. It uses botd protocol 1 on a private Unix socket or a certificate-pinned TLS connection. No server starts automatically. The app never asks for a password or a token.
 
 ## Run
 
@@ -17,7 +17,18 @@ Choose **Explore offline** for a read-only sample that never opens a connection.
 
 Use a trusted test account and an existing botd instance. Choose **Local socket** on Linux or macOS for an absolute socket path. For example, use the resolved value of `$XDG_RUNTIME_DIR/botd/server.sock` on Linux. Shell variables and tildes are not expanded. Botline checks the 0600 socket, its 0700 parent, ownership and ancestors. The local path must remain trusted for the entire session.
 
-For **Paired host**, enter the absolute path to an existing botd credentials TOML file, the saved alias and the TLS endpoint in the form below. Use a verified pairing. The alias selects a device token and pinned certificate. The hostname alone grants no access.
+### Pair a device
+
+1. Ask the host owner for a private, one-use observer or operator invitation. On an authorized test host with a TCP listener the owner can run `botd pair --role observer --address nas.example:7443 --json` with the actual address and give you the `uri` value privately. Do not share the output in chat, logs, screenshots or bug reports. Prefer an observer for read-only work.
+2. Choose **Pair device**, paste the complete `botd-pair://` link in the masked field and choose **Review**. Do not put the invitation in an environment variable or a command line. Clear the clipboard after pasting. Botline requires a certificate fingerprint. Verify the full address, port and SHA-256 fingerprint with the owner over a trusted channel. The optional display name is ignored.
+3. Choose **Cancel** to discard the invitation without contacting the host, or **Pair and save** to use it. Keep the window open. Botline checks the certificate and the host's pairing response, then stores the issued credential in macOS Keychain, Windows Credential Manager or Linux Secret Service. Unlock the system store if prompted. There is no automatic fallback to a file. Rune headless mode uses process memory.
+4. Check the granted role, then press **Connect**. To return later, choose **Saved host** and enter the same host and port. Botline checks the pinned certificate, server name, log identity and role on reconnect. Treat any unexpected change as a reason to stop and consult the host owner.
+
+Use one account per address. Avoid simultaneous pairing attempts. Botline refuses an existing entry. If pairing is interrupted or saving fails, the code may have been used. Have the owner check `botd devices` and revoke any unwanted device before trying a new invitation. Revocation on the host is separate from removing a saved entry using the operating system's credential manager. The service name is `com.botline.desktop.paired.v1`. Never remove a credential until you have verified which account it belongs to.
+
+### Use existing file credentials
+
+For **File**, enter the absolute path to an existing botd credentials TOML file, the saved alias and the TLS endpoint in the form below. Use a verified pairing. The alias selects a device token and pinned certificate. The hostname alone grants no access.
 
 ```text
 /absolute/path/to/credentials.toml#nas@nas.example:7443
@@ -26,7 +37,7 @@ C:\Users\me\Botline\credentials.toml#nas@nas.example:7443
 
 Use a private file on your own machine. On Windows, restrict access to your user through NTFS permissions on the local drive, including the enclosing directory. The preview checks for reparse points but does not verify your ACLs. On Unix use an owner-only regular file with no symlink components. To prefill a route, set `BOTLINE_ROUTE` to the absolute local socket or the paired string prefixed with `tls:`. You must still choose **Connect**.
 
-Connecting as an operator requests the full management inventory. The server must support `subscribe_management` on a paired operator connection. Observers can read public contacts and their permitted conversations. They cannot send commands or request management inventory in this client. Guest accounts and pairing new devices are outside this preview.
+Connecting as an operator requests the full management inventory. The server must support `subscribe_management` on a paired operator connection. Observers can read public contacts and their permitted conversations. They cannot send commands or request management inventory in this client. Guest accounts are unsupported. Use only invitations issued for the supported roles.
 
 ## Work with a bot
 
@@ -56,6 +67,12 @@ For the opt-in Linux restart check, build the botd candidate and put PostgreSQL 
 
 ```sh
 BOTD_BIN=/absolute/path/to/botd python3 -IB tests/daemon.py
+```
+
+With the same prerequisites, use a fresh disposable loopback daemon to check pairing. The test rejects a wrong pin before using the same invitation, pairs both roles separately, restores the same thread after restart and checks disconnection and refusal after revocation. It uses a memory store and makes no model requests.
+
+```sh
+BOTD_BIN=/absolute/path/to/botd python3 -IB tests/pair.py
 ```
 
 Headless checks do not establish native focus, GPU rendering, real inference or cross-device handoff. The earlier macOS Swift client remains available during migration. No signed desktop installer is provided.

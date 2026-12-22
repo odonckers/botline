@@ -1,6 +1,7 @@
 //! One connection per Link. Reconnects, subscription state and command outcomes
 //! belong to the UI. Dropping a link must never replay pending commands.
 
+pub mod pair;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -61,13 +62,19 @@ pub fn start(route: String, wake: Option<Wake>) -> Link {
 
 fn connect(route: &str, commands: mpsc::Receiver<Value>, inbox: &Inbox) -> Result<()> {
     let mut hello = json!({"type":"hello", "protocol":1, "client":"Botline desktop"});
+    if let Some(address) = route.strip_prefix("saved:") {
+        let saved = pair::Saved::read(address, rune::credentials::Credentials::system())?;
+        let stream = secure(&saved.address, saved.fingerprint.clone())?;
+        hello["token"] = saved.token.clone().into();
+        return session(stream, hello, commands, inbox, Some(&saved));
+    }
     if let Some(tls) = route.strip_prefix("tls:") {
         let (path, target) = tls.rsplit_once('#').ok_or(ROUTE)?;
         let (alias, address) = target.split_once('@').ok_or(ROUTE)?;
         let (fingerprint, token) = credentials(Path::new(path), alias)?;
         let stream = secure(address, fingerprint)?;
         hello["token"] = token.into();
-        return session(stream, hello, commands, inbox);
+        return session(stream, hello, commands, inbox, None);
     }
     #[cfg(unix)]
     {
@@ -89,7 +96,7 @@ fn connect(route: &str, commands: mpsc::Receiver<Value>, inbox: &Inbox) -> Resul
         stream
             .set_write_timeout(Some(CONNECT))
             .map_err(|_| CLOSED)?;
-        session(stream, hello, commands, inbox)
+        session(stream, hello, commands, inbox, None)
     }
     #[cfg(not(unix))]
     Err(ROUTE)
@@ -133,7 +140,7 @@ fn check_parents(path: &Path, socket: bool) -> Result<()> {
     Ok(())
 }
 
-// Credentials are never created or updated here. Windows users must restrict
+// This file is only read. Windows users must restrict
 // the local credentials file and directory to their account with NTFS ACLs.
 fn credentials(path: &Path, alias: &str) -> Result<(String, String)> {
     let mut options = fs::OpenOptions::new();
@@ -349,6 +356,7 @@ fn session(
     hello: Value,
     commands: mpsc::Receiver<Value>,
     inbox: &Inbox,
+    saved: Option<&pair::Saved>,
 ) -> Result<()> {
     send(&mut stream, &hello)?;
     drop(hello);
@@ -418,6 +426,11 @@ fn session(
                     || !frame["paired"].is_null()
                 {
                     return Err("Server handshake refused. Check pairing and protocol version.");
+                }
+                if saved.is_some_and(|identity| !identity.matches(&frame)) {
+                    return Err(
+                        "The paired host, history or role changed. Check this device on the host.",
+                    );
                 }
                 operator = match frame["role"].as_str() {
                     Some("operator") => true,

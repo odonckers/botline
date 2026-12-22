@@ -10,10 +10,28 @@ mod view;
 use rune::{AppSpec, TextEdit};
 use session::Session;
 
+use transport::pair::{Invite, Paired};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Local,
+    Saved,
+    File,
+    Pair,
+}
+
+enum Pairing {
+    Idle,
+    Review(Invite),
+    Pending(std::sync::mpsc::Receiver<Result<Paired, &'static str>>),
+}
+
 struct State {
     session: Session,
     route: TextEdit,
-    remote: bool,
+    mode: Mode,
+    pairing: Pairing,
+    notice: String,
     workspace: bool,
     draft: TextEdit,
     tasks_open: bool,
@@ -26,13 +44,23 @@ struct State {
 
 impl Default for State {
     fn default() -> Self {
-        let remote = cfg!(windows);
-        let route = std::env::var("BOTLINE_ROUTE").unwrap_or_default();
+        let route = std::env::var("BOTLINE_ROUTE")
+            .ok()
+            .filter(|value| value.starts_with("tls:") || std::path::Path::new(value).is_absolute())
+            .unwrap_or_default();
         let value = route.strip_prefix("tls:");
         Self {
             session: Session::default(),
             route: TextEdit::new(value.unwrap_or(&route)),
-            remote: remote || value.is_some(),
+            mode: if value.is_some() {
+                Mode::File
+            } else if cfg!(windows) {
+                Mode::Saved
+            } else {
+                Mode::Local
+            },
+            pairing: Pairing::Idle,
+            notice: String::new(),
             workspace: false,
             draft: TextEdit::new(""),
             tasks_open: true,
@@ -46,13 +74,61 @@ impl Default for State {
 }
 
 impl State {
+    fn select(&mut self, mode: Mode) {
+        if !matches!(self.pairing, Pairing::Pending(_)) {
+            self.mode = mode;
+            self.route = if mode == Mode::Pair {
+                TextEdit::new("").secure()
+            } else {
+                TextEdit::new("")
+            };
+            self.session.error.clear();
+            self.notice.clear();
+            self.pairing = Pairing::Idle;
+        }
+    }
+
+    fn pair(&mut self) {
+        if matches!(self.pairing, Pairing::Review(_))
+            && let Pairing::Review(invite) = std::mem::replace(&mut self.pairing, Pairing::Idle)
+        {
+            self.pairing = Pairing::Pending(invite.start(self.session.wake.clone()));
+        }
+    }
+
     fn connect(&mut self) {
-        let route = self.route.text.trim();
-        if route.is_empty() {
-            self.session.error = "Enter a connection path first.".into();
+        if !matches!(self.pairing, Pairing::Idle) {
             return;
         }
-        let prefix = if self.remote { "tls:" } else { "" };
+        if self.mode == Mode::Pair {
+            let parsed = Invite::parse(&self.route.text);
+            self.select(Mode::Pair);
+            match parsed {
+                Ok(invite) => self.pairing = Pairing::Review(invite),
+                Err(message) => self.session.error = message.into(),
+            }
+            return;
+        }
+        self.notice.clear();
+        let route = self.route.text.trim();
+        if route.is_empty() {
+            self.session.error = if self.mode == Mode::Saved {
+                "Enter the saved host and port first."
+            } else {
+                "Enter a connection path first."
+            }
+            .into();
+            return;
+        }
+        let prefix = match self.mode {
+            Mode::File => "tls:",
+            Mode::Saved => "saved:",
+            Mode::Local if std::path::Path::new(route).is_absolute() => "",
+            _ => {
+                self.session.error = "Use an absolute path for a local socket.".into();
+                return;
+            }
+        };
         self.session.connect(format!("{prefix}{route}"));
         self.workspace = true;
         self.workers.clear();
@@ -61,6 +137,9 @@ impl State {
     }
 
     fn leave(&mut self) {
+        if self.mode == Mode::Pair {
+            self.select(Mode::Pair);
+        }
         self.session.disconnect();
         let wake = self.session.wake.clone();
         self.session = Session::default();
@@ -78,6 +157,28 @@ impl State {
     }
 
     fn poll(&mut self) -> bool {
+        if let Pairing::Pending(rx) = &self.pairing {
+            let result = match rx.try_recv() {
+                Ok(result) => result,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return false,
+                Err(_) => Err("Pairing interrupted. Check devices on the host."),
+            };
+            self.pairing = Pairing::Idle;
+            match result {
+                Ok(paired) => {
+                    self.select(Mode::Saved);
+                    self.route = TextEdit::new(paired.address);
+                    let location = if paired.persistent {
+                        "in your system credential store"
+                    } else {
+                        "for this process only"
+                    };
+                    self.notice = format!("Paired as {}. Saved {location}.", paired.role);
+                }
+                Err(message) => self.session.error = message.to_owned(),
+            }
+            return true;
+        }
         if !self.workspace || self.sample {
             return false;
         }
@@ -154,6 +255,54 @@ mod tests {
         rt.pointer_up(x, y);
         for _ in 0..4 {
             rt.frame(1. / 60.);
+        }
+    }
+
+    #[test]
+    fn invitation_is_masked_and_cleared_on_review_cancel_error_or_switch() {
+        let mut rt = Runtime::new(
+            State::default(),
+            view::root,
+            (920., 580.),
+            Env::new(false, 1.),
+        );
+        rt.frame(0.);
+        tap(&mut rt, "pair");
+        let link = format!(
+            "botd-pair://nas:7443?code=0000-0000-0000-0000&fp={}",
+            "0".repeat(64)
+        );
+        for action in ["cancel-pair", "error", "saved"] {
+            assert!(rt.state.route.is_secure());
+            tap(&mut rt, "invitation");
+            let input = if action == "error" {
+                "private-invalid".to_owned()
+            } else {
+                link.clone()
+            };
+            rt.key(rune::KeyEvent::from(rune::Key::Text(input)));
+            rt.frame(0.02);
+            assert!(!rt.state.route.text.is_empty());
+            if action == "saved" {
+                tap(&mut rt, action);
+                assert!(!rt.state.route.is_secure());
+            } else {
+                tap(&mut rt, "connect");
+                assert!(rt.state.route.text.is_empty());
+                if action == "error" {
+                    assert!(
+                        !rt.state.session.error.is_empty()
+                            && !rt.state.session.error.contains("private-invalid")
+                    );
+                } else {
+                    assert!(
+                        matches!(&rt.state.pairing, Pairing::Review(i) if i.address=="nas:7443")
+                    );
+                    tap(&mut rt, action);
+                }
+            }
+            assert!(matches!(rt.state.pairing, Pairing::Idle));
+            assert!(!rt.state.workspace && rt.state.route.text.is_empty());
         }
     }
 

@@ -1,5 +1,5 @@
 # botline
-Botline is a client for botd. The [Rune desktop preview](apps/desktop/README.md) targets macOS, Linux and Windows. It includes headless interaction tests and a Linux restart check. iOS continues to use SwiftUI and UIKit.
+Botline is a client for botd. The [Rune desktop preview](apps/desktop/README.md) targets macOS, Linux and Windows. It supports device pairing and saved hosts, with headless interaction tests and Linux restart and revocation checks. iOS continues to use SwiftUI and UIKit.
 
 ## Apple clients
 

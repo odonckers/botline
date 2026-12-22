@@ -1,4 +1,4 @@
-use super::State;
+use super::{Mode, Pairing, State};
 use crate::session::{Bot, Message, Task};
 use rune::{
     Color, Cx, El, Key, KeyEvent, ScrollSpec, TextEdit, TextStyle, col, el, row, text, text_input,
@@ -139,6 +139,19 @@ fn toggle(
         .child(glyph)
         .on_press(f)
 }
+// Rune wraps at word boundaries. Keep the full destination and port visible
+// even for long unbroken DNS names.
+fn review_address(address: &str) -> String {
+    let mut display = String::new();
+    for (index, ch) in address.chars().enumerate() {
+        if index > 0 && index % 40 == 0 {
+            display.push('\n');
+        }
+        display.push(ch);
+    }
+    display
+}
+
 fn onboarding(s: &State, t: Palette) -> El {
     let mut modes = row()
         .w_full()
@@ -147,14 +160,16 @@ fn onboarding(s: &State, t: Palette) -> El {
         .gap(3.)
         .radius(10.)
         .fill(c(t.rail));
-    for (remote, title, key) in [
-        (false, "Local socket", "local"),
-        (true, "Paired host", "remote"),
+    for (mode, title, key) in [
+        (Mode::Local, "Local socket", "local"),
+        (Mode::Saved, "Saved host", "saved"),
+        (Mode::Pair, "Pair device", "pair"),
+        (Mode::File, "File", "remote"),
     ] {
-        if !remote && cfg!(windows) {
+        if mode == Mode::Local && cfg!(windows) {
             continue;
         }
-        let selected = s.remote == remote;
+        let selected = s.mode == mode;
         let mut tab = row()
             .grow(1.)
             .h_full()
@@ -176,27 +191,39 @@ fn onboarding(s: &State, t: Palette) -> El {
                 .shadow(1., 3., Color::srgba(0x11112024));
         }
         modes = modes.child(tab.on_press(move |s: &mut State| {
-            if s.remote != remote {
-                s.remote = remote;
-                s.route = TextEdit::new("");
-                s.session.error.clear();
+            if s.mode != mode {
+                s.select(mode);
             }
         }));
     }
-    let (title, hint, help) = if s.remote {
-        (
+    let (title, hint, help) = match s.mode {
+        Mode::Pair => (
+            "One-time invitation",
+            "Paste a botd-pair:// link",
+            "Use a private invitation from a trusted host. Check the destination before pairing. Botline saves this device in your system credential store.",
+        ),
+        Mode::Saved => (
+            "Server address",
+            "nas.example:7443",
+            "Enter the address and port used for pairing. Operators load the host’s full inventory. Observers see public contacts only.",
+        ),
+        Mode::File => (
             "Credentials file and destination",
             "/path/to/credentials.toml#name@host:port",
-            "Use a saved pairing. Botline checks the pinned certificate. Operators open the full bot and task inventory. Observers see public contacts only.",
-        )
-    } else {
-        (
+            "Use an existing botd credentials file. Operators load the host’s full inventory. Observers see public contacts only.",
+        ),
+        Mode::Local => (
             "Unix socket path",
             "/absolute/path/to/server.sock",
             "Use a running botd instance and a private socket owned by your account. An operator connection loads the host’s full inventory.",
-        )
+        ),
     };
     let mut content = col()
+        .key(match s.pairing {
+            Pairing::Idle => "connect-form",
+            Pairing::Review(_) => "pair-review",
+            Pairing::Pending(_) => "pair-progress",
+        })
         .w(428.)
         .gap(14.)
         .child(
@@ -207,37 +234,128 @@ fn onboarding(s: &State, t: Palette) -> El {
                 .child(label("Botline", 15., 650., t.ink)),
         )
         .child(el().h(6.))
-        .child(label("Connect to a host", 25., 650., t.ink))
-        .child(modes)
-        .child(label(title, 13., 550., t.ink))
-        .child(
-            text_input(&s.route, TextStyle::new(13., 400.).mono())
-                .key("route")
-                .label(title)
-                .placeholder(hint, c(t.sub))
-                .color(c(t.ink))
+        .child(label(
+            match s.pairing {
+                Pairing::Review(_) => "Review invitation",
+                Pairing::Pending(_) => "Pairing device…",
+                Pairing::Idle => "Connect to a host",
+            },
+            25.,
+            650.,
+            t.ink,
+        ));
+    match &s.pairing {
+        Pairing::Pending(_) => {
+            content = content.child(
+                label(
+                    "Keep this window open. Your system may ask to unlock its credential store.",
+                    13.,
+                    410.,
+                    t.sub,
+                )
                 .w_full()
-                .h(39.)
-                .px(11.)
-                .py(10.)
-                .radius(8.)
-                .fill(c(t.paper))
-                .border(1., c(t.line))
-                .on_edit(|s: &mut State| &mut s.route)
-                .on_submit(|s: &mut State, _| s.connect()),
-        )
-        .child(label(help, 13., 410., t.sub).w_full().wrap());
-    if !s.session.error.is_empty() {
-        content = content.child(label(&s.session.error, 13., 500., t.alert).w_full().wrap());
+                .wrap(),
+            );
+        }
+        Pairing::Review(invite) => {
+            let pin = &invite.fingerprint;
+            let help = "Confirm these details with the host owner. This uses the invitation once and saves a device credential. You can connect after pairing.";
+            content = content
+                .child(label("Server address", 13., 550., t.sub))
+                .child(
+                    terminal(review_address(&invite.address), t.ink)
+                        .w_full()
+                        .wrap(),
+                )
+                .child(label("Certificate fingerprint · SHA-256", 13., 550., t.sub))
+                .child(
+                    terminal(format!("{}\n{}", &pin[..32], &pin[32..]), t.ink)
+                        .w_full()
+                        .wrap(),
+                )
+                .child(label(help, 13., 410., t.sub).w_full().wrap())
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.)
+                        .child(button(t, "cancel-pair", "Cancel", false, |s| {
+                            s.select(Mode::Pair)
+                        }))
+                        .child(spacer())
+                        .child(button(
+                            t,
+                            "confirm-pair",
+                            "Pair and save",
+                            true,
+                            State::pair,
+                        )),
+                );
+        }
+        Pairing::Idle => {
+            content = content
+                .child(modes)
+                .child(label(title, 13., 550., t.ink))
+                .child(
+                    text_input(&s.route, TextStyle::new(13., 400.).mono())
+                        .key(if s.mode == Mode::Pair {
+                            "invitation"
+                        } else {
+                            "route"
+                        })
+                        .single_line()
+                        .label(title)
+                        .placeholder(hint, c(t.sub))
+                        .color(c(t.ink))
+                        .w_full()
+                        .h(39.)
+                        .px(11.)
+                        .py(10.)
+                        .radius(8.)
+                        .fill(c(t.paper))
+                        .border(1., c(t.line))
+                        .on_edit(|s: &mut State| {
+                            s.notice.clear();
+                            &mut s.route
+                        })
+                        .on_submit(|s: &mut State, _| s.connect()),
+                )
+                .child(label(help, 13., 410., t.sub).w_full().wrap());
+            if !s.notice.is_empty() {
+                content = content.child(
+                    label(&s.notice, 13., 550., t.accent)
+                        .key("paired-notice")
+                        .w_full()
+                        .wrap(),
+                );
+            }
+            if !s.session.error.is_empty() {
+                content = content.child(
+                    label(&s.session.error, 13., 500., t.alert)
+                        .key("form-error")
+                        .w_full()
+                        .wrap(),
+                );
+            }
+            content = content.child(
+                row()
+                    .w_full()
+                    .gap(8.)
+                    .child(button(t, "example", "Explore offline", false, sample))
+                    .child(spacer())
+                    .child(button(
+                        t,
+                        "connect",
+                        if s.mode == Mode::Pair {
+                            "Review"
+                        } else {
+                            "Connect"
+                        },
+                        true,
+                        State::connect,
+                    )),
+            );
+        }
     }
-    content = content.child(
-        row()
-            .w_full()
-            .gap(8.)
-            .child(button(t, "example", "Explore offline", false, sample))
-            .child(spacer())
-            .child(button(t, "connect", "Connect", true, State::connect)),
-    );
     col().w_full().h_full().fill(c(t.chrome)).padding(8.).child(
         col()
             .w_full()
@@ -975,4 +1093,15 @@ fn example_thread(s: &mut State, id: &str) {
             streaming: false,
         })
         .collect();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn review_keeps_the_entire_address_and_port_visible() {
+        let host = format!("{}.{}:65535", "a".repeat(63), "b".repeat(63));
+        let shown = super::review_address(&host);
+        assert!(shown.lines().all(|line| line.len() <= 40));
+        assert_eq!(shown.replace('\n', ""), host);
+    }
 }

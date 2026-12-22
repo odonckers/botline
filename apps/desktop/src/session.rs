@@ -98,7 +98,7 @@ pub struct Session {
 impl Session {
     pub fn connect(&mut self, route: String) {
         self.disconnect();
-        self.paired = route.starts_with("tls:");
+        self.paired = route.starts_with("tls:") || route.starts_with("saved:");
         self.status = "Connecting…".into();
         self.link = Some(transport::start(route, self.wake.clone()));
         self.connected = true;
