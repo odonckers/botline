@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   simulator:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
       run:
@@ -28,18 +32,20 @@ jobs:
           command -v xcodegen || brew install xcodegen
           xcodegen generate
           mkdir -p .build
-      - name: Build Release and Debug for Apple silicon
+      - name: Build Release and Debug for the native simulator
         run: |
           for config in Release Debug; do
             xcodebuild -project Botd.xcodeproj -scheme Botd -configuration "$config" \
               -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/botd-ios-derived" \
-              ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+              ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build
           done
       - name: Run simulator checks and operator and observer UI tests
         run: |
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
           device=$(xcrun simctl list devices available --json | python3 -c '
           import json, re, sys
 
+          sdk = tuple(map(int, sys.argv[1].split(".")[:2]))
           candidates = []
           for runtime, devices in json.load(sys.stdin)["devices"].items():
               match = re.fullmatch(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-(\d+(?:-\d+)*)", runtime)
@@ -47,14 +53,14 @@ jobs:
                   continue
               version = tuple(map(int, match[1].split("-")))
               for device in devices:
-                  if version >= (17,) and device["name"].startswith("iPhone ") and device["isAvailable"]:
+                  if (17,) <= version[:2] <= sdk and device["name"].startswith("iPhone ") and device["isAvailable"]:
                       candidates.append((version, device["name"], device["udid"]))
           if not candidates:
-              sys.exit("No available iPhone simulator with iOS 17 or later")
+              sys.exit("No available iPhone simulator from iOS 17 through the selected SDK version")
           version, model, udid = max(candidates)
           print(model, "iOS", ".".join(map(str, version)), file=sys.stderr)
           print(udid)
-          ')
+          ' "$sdk")
           xcrun simctl bootstatus "$device" -b
           export TMPDIR="$RUNNER_TEMP"
           bash Fixture/simulator-checks.sh "$device"

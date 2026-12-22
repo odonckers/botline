@@ -1,7 +1,7 @@
 # botline
 Botline, the native macOS and iOS apps for botd and their shared SwiftUI components.
 
-The apps share the BotlineUI Swift package and use the BotdClient product from [botd-sdk](https://github.com/odonckers/botd-sdk). The minimum targets are macOS 14 and iOS 17. Use an Apple silicon Mac with Xcode, XcodeGen, Git and SwiftPM. Run these commands from a clean checkout.
+The apps share the BotlineUI Swift package and use the BotdClient product from [botd-sdk](https://github.com/odonckers/botd-sdk). The minimum targets are macOS 14 and iOS 17. Use a Mac with Xcode 16.4 or later, XcodeGen, Git and SwiftPM. Run these commands from a clean checkout.
 
 ## macOS and shared UI
 
@@ -15,7 +15,7 @@ The lifecycle test requires a separate runtime prototype with PostgreSQL and bot
 
 ## iOS Simulator
 
-Use a booted disposable arm64 iPhone simulator for the standalone checks. Pass its UDID instead of booted if more than one is running.
+Use a booted disposable iPhone simulator for the standalone checks. Run the shell natively on the Mac so the app, SDK objects and fixture executables all match the simulator architecture. CI checks Apple silicon and Intel independently. Pass its UDID instead of booted if more than one is running.
 
 ```sh
 (
@@ -27,7 +27,7 @@ Use a booted disposable arm64 iPhone simulator for the standalone checks. Pass i
   for config in Release Debug; do
     xcodebuild -project Botd.xcodeproj -scheme Botd -configuration "$config" \
       -destination 'generic/platform=iOS Simulator' -derivedDataPath "$TMPDIR/botd-ios-derived" \
-      ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build
+      ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build
   done
   bash Fixture/simulator-checks.sh booted
 )
