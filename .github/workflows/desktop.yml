@@ -1,0 +1,41 @@
+name: Desktop
+
+on:
+  pull_request:
+    paths: ['apps/desktop/**', '.github/workflows/desktop.yml']
+  push:
+    branches: [main]
+    paths: ['apps/desktop/**', '.github/workflows/desktop.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  rune:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the toolchain
+        run: rustc --version
+      - name: Verify formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
+      - name: Build desktop client
+        run: cargo build --locked
+      - name: Run protocol and headless interaction tests
+        run: cargo test --locked
+      - name: Check Rust warnings
+        if: runner.os == 'Linux'
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Render offline workspace
+        run: cargo run --locked -- --scene workspace --theme light --snap workspace.png

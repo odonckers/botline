@@ -1,5 +1,7 @@
 # botline
-Botline, the native macOS and iOS apps for botd and their shared SwiftUI components.
+Botline is a client for botd. The [Rune desktop preview](apps/desktop/README.md) targets macOS, Linux and Windows. It supports device pairing and saved hosts, with headless interaction tests and Linux restart and revocation checks. iOS continues to use SwiftUI and UIKit.
+
+## Apple clients
 
 The apps share the BotlineUI Swift package and use the BotdClient product from [botd-sdk](https://github.com/odonckers/botd-sdk). The minimum targets are macOS 14 and iOS 17. Use a Mac with Xcode 16.4 or later, XcodeGen, Git and SwiftPM. Run these commands from a clean checkout.
 
