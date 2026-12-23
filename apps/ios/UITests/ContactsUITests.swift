@@ -50,6 +50,7 @@ final class ContactsUITests: XCTestCase {
         XCTAssertTrue(nas.waitForExistence(timeout: 5))
         nas.tap()
         XCTAssertTrue(textContaining("overnight backup").waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["contact-tasks"].exists)
         XCTAssertTrue(textContaining("Every file matches").waitForExistence(timeout: 5))
         XCTAssertTrue(app.navigationBars["Chief"].exists)
         capture("Observer")
@@ -96,8 +97,14 @@ final class ContactsUITests: XCTestCase {
         capture("SavedMatch")
         app.buttons.matching(NSPredicate(format: "identifier == %@", "matched-\(nasID)-\(chief)")).firstMatch.tap()
         XCTAssertTrue(textContaining("overnight backup").waitForExistence(timeout: 12))
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons["Cancel"].tap()
+        // The Contacts bar is still in the hierarchy behind the pairing sheet.
+        let back = app.navigationBars["Chief"].buttons.element(boundBy: 0)
+        waitForInteraction(back)
+        back.tap()
+        let cancel = app.navigationBars["Pair Botline"].buttons["Cancel"]
+        waitForInteraction(cancel)
+        cancel.tap()
+        waitForInteraction(pair)
         pair.tap()
         let uri = app.secureTextFields["uri"]
         XCTAssertTrue(uri.waitForExistence(timeout: 5))
@@ -106,32 +113,55 @@ final class ContactsUITests: XCTestCase {
         XCTAssertTrue(textContaining("Invalid pairing link").waitForExistence(timeout: 5))
     }
 
+    // SwiftUI exposes the destination to accessibility before the outgoing
+    // sheet or navigation transition has finished receiving touches.
+    @MainActor
+    private func waitForInteraction(_ element: XCUIElement, timeout: TimeInterval = 15,
+                                    file: StaticString = #filePath, line: UInt = #line) {
+        let ready = NSPredicate(format: "exists == true AND hittable == true AND enabled == true")
+        let condition = XCTNSPredicateExpectation(predicate: ready, object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [condition], timeout: timeout), .completed,
+                       "Control unavailable after transition: \(element.identifier)", file: file, line: line)
+    }
+
     @MainActor
     private func pairHost(_ app: XCUIApplication, port: Int) {
-        app.buttons["Pair host"].tap()
-        XCTAssertTrue(app.navigationBars["Pair Botline"].waitForExistence(timeout: 5))
-        if port == 46173 { capture("Pairing") }
+        let pairHost = app.buttons["Pair host"]
+        waitForInteraction(pairHost)
+        pairHost.tap()
+        // A cold simulator can expose the sheet before its first field accepts taps.
+        XCTAssertTrue(app.navigationBars["Pair Botline"].waitForExistence(timeout: 20))
+        let alias = app.textFields["alias"]
         if port == 46173 {
             let address = app.textFields["address"]
+            waitForInteraction(address)
+            capture("Pairing")
             address.tap()
             address.typeText("127.0.0.1:46173")
             XCTAssertTrue(app.staticTexts["Pairing required"].waitForExistence(timeout: 4))
             XCTAssertFalse(app.buttons["Pair"].isEnabled)
+            // Use the keyboard's Next action when the form scrolls behind it.
+            address.typeText("\n")
+        } else {
+            waitForInteraction(alias)
+            alias.tap()
         }
-        let alias = app.textFields["alias"]
-        alias.tap()
-        alias.typeText("nas")
+        alias.typeText("nas\n")
         let link = app.secureTextFields["uri"]
-        link.tap()
         link.typeText("botd-pair://127.0.0.1:\(port)?code=0123456789ABCDEF&fp=" + fixturePin)
-        app.buttons["Pair"].tap()
+        let submit = app.buttons["Pair"]
+        waitForInteraction(submit)
+        submit.tap()
         let add = app.buttons["add-nas"]
-        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.navigationBars["Pair Botline"].waitForNonExistence(timeout: 15))
+        waitForInteraction(add)
         add.tap()
         let candidate = app.buttons["candidate-" + chief]
-        XCTAssertTrue(candidate.waitForExistence(timeout: 10))
+        waitForInteraction(candidate)
         XCTAssertEqual(candidate.label, "Chief")
         candidate.tap()
+        // Saving waits for a second lookup on the paired connection.
+        waitForInteraction(contact(app, host: nasID, bot: chief))
     }
 
     @MainActor
@@ -444,6 +474,53 @@ final class ContactsUITests: XCTestCase {
         field.typeText("Next backup?")
         XCTAssertTrue(app.buttons["Send message"].isHittable)
         capture("LargeType")
+    }
+
+    @MainActor
+    func testOperatorOpensOnlyTheSelectedBotsWorker() throws {
+        try XCTSkipIf(fixturePin.isEmpty, "Run Fixture/test.sh")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchEnvironment = ["BOTD_FIXTURE": fixturePin, "BOTD_SEED": "1"]
+        app.launch()
+        pairHost(app, port: 46179)
+        contact(app, host: nasID, bot: chief).tap()
+        // Tasks become available only after both contact resolution and a live
+        // snapshot for the selected bot's standing thread.
+        let transcript = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'overnight backup'")).firstMatch
+        XCTAssertTrue(transcript.waitForExistence(timeout: 30))
+        let tasks = app.buttons["contact-tasks"]
+        waitForInteraction(tasks)
+        tasks.tap()
+        let job = app.descendants(matching: .any)["task-0190a000-0000-7000-8000-000000000021"]
+        XCTAssertTrue(job.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.descendants(matching: .any)["task-0190a000-0000-7000-8000-000000000022"].exists)
+        job.tap()
+        let worker = app.descendants(matching: .any)["worker-0190a000-0000-7000-8000-000000000031"]
+        XCTAssertTrue(worker.waitForExistence(timeout: 5))
+        worker.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Worker verified'")).firstMatch.waitForExistence(timeout: 8))
+        let send = app.buttons["Send message"]
+        XCTAssertFalse(send.exists && send.isHittable)
+        XCTAssertTrue(app.staticTexts["Run swift test"].waitForExistence(timeout: 5))
+        let allow = app.buttons["approval-allow"]
+        let deny = app.buttons["approval-deny"]
+        let cancel = app.buttons["approval-cancel"]
+        let confirm = app.buttons["approval-confirm"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        allow.tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        XCTAssertEqual(confirm.label, "Confirm allow once")
+        cancel.tap()
+        XCTAssertTrue(deny.waitForExistence(timeout: 5))
+        XCTAssertFalse(confirm.exists)
+        XCTAssertFalse(app.staticTexts["Answer accepted."].exists)
+        deny.tap()
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertEqual(confirm.label, "Confirm denial")
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["Answer accepted."].waitForExistence(timeout: 8))
+        XCTAssertFalse(allow.exists || deny.exists || confirm.exists)
     }
 
     @MainActor

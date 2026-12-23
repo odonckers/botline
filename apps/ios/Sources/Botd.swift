@@ -310,13 +310,15 @@ struct PairHost: View {
                             if value.trimmed.hasPrefix("botd-pair://") {
                                 link = value.trimmed
                                 address = ""
-                                focus = .label
+                                focus = old == nil ? .label : .link
                             } else { address = value }
                         }))
                         .accessibilityIdentifier("address")
                         .focused($focus, equals: .address).keyboardType(.URL)
-                        .submitLabel(.next).onSubmit { focus = .label }
+                        .submitLabel(.next).onSubmit { focus = old == nil ? .label : .link }
                     }
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { focus = .address })
                     if endpoint != nil && link.isEmpty && matches.isEmpty {
                         Label("Pairing required", systemImage: "lock").font(.callout)
                     }
@@ -349,11 +351,18 @@ struct PairHost: View {
                             .disabled(old != nil).focused($focus, equals: .label)
                             .submitLabel(.next).onSubmit { focus = .link }
                     }
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded {
+                        if old == nil { focus = .label }
+                    })
                     BotlineField("Pairing link", focused: focus == .link) {
                         SecureField("botd-pair://…", text: $link)
+                            .textContentType(.oneTimeCode)
                             .accessibilityIdentifier("uri")
                             .focused($focus, equals: .link).onChange(of: link) { problem = nil }
                     }
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(TapGesture().onEnded { focus = .link })
                     if let issue = issue ?? problem {
                         if issue != .address {
                             ProblemView(issue: issue, action: recovery(for: issue)) {

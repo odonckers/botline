@@ -1,0 +1,74 @@
+name: iOS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Use the same OS generation for both native simulator architectures.
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/ios
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Generate the Xcode project
+        run: |
+          xcodebuild -version
+          # Use the universal release on both hosts. Homebrew has no Intel bottle.
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o "$archive"
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+          mkdir -p .build
+      - name: Build Release and Debug for the native simulator
+        run: |
+          for config in Release Debug; do
+            xcodebuild -project Botd.xcodeproj -scheme Botd -configuration "$config" \
+              -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/botd-ios-derived" \
+              ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build
+          done
+      - name: Run simulator checks and operator and observer UI tests
+        run: |
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          device=$(xcrun simctl list devices available --json | python3 -c '
+          import json, re, sys
+
+          sdk = tuple(map(int, sys.argv[1].split(".")[:2]))
+          candidates = []
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              match = re.fullmatch(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-(\d+(?:-\d+)*)", runtime)
+              if not match:
+                  continue
+              version = tuple(map(int, match[1].split("-")))
+              for device in devices:
+                  if (17,) <= version[:2] <= sdk and device["name"].startswith("iPhone ") and device["isAvailable"]:
+                      candidates.append((version, device["name"], device["udid"]))
+          if not candidates:
+              sys.exit("No available iPhone simulator from iOS 17 through the selected SDK version")
+          version, model, udid = max(candidates)
+          print(model, "iOS", ".".join(map(str, version)), file=sys.stderr)
+          print(udid)
+          ' "$sdk")
+          xcrun simctl bootstatus "$device" -b
+          export TMPDIR="$RUNNER_TEMP"
+          bash Fixture/simulator-checks.sh "$device"
+          BOTLINE_FOCUSED_UI=1 bash Fixture/test.sh "platform=iOS Simulator,id=$device" \
+            -only-testing:BotdUITests/ContactsUITests/testOperatorOpensOnlyTheSelectedBotsWorker \
+            -only-testing:BotdUITests/ContactsUITests/testPairedHostsSurviveRelaunchAndRouteToTheirOwnThreads
