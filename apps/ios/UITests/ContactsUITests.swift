@@ -126,12 +126,16 @@ final class ContactsUITests: XCTestCase {
 
     @MainActor
     private func pairHost(_ app: XCUIApplication, port: Int) {
-        app.buttons["Pair host"].tap()
-        XCTAssertTrue(app.navigationBars["Pair Botline"].waitForExistence(timeout: 5))
+        let pairHost = app.buttons["Pair host"]
+        waitForInteraction(pairHost)
+        pairHost.tap()
+        // A cold simulator can expose the sheet before its first field accepts taps.
+        XCTAssertTrue(app.navigationBars["Pair Botline"].waitForExistence(timeout: 20))
         let alias = app.textFields["alias"]
         if port == 46173 {
-            capture("Pairing")
             let address = app.textFields["address"]
+            waitForInteraction(address)
+            capture("Pairing")
             address.tap()
             address.typeText("127.0.0.1:46173")
             XCTAssertTrue(app.staticTexts["Pairing required"].waitForExistence(timeout: 4))
@@ -139,12 +143,15 @@ final class ContactsUITests: XCTestCase {
             // Use the keyboard's Next action when the form scrolls behind it.
             address.typeText("\n")
         } else {
+            waitForInteraction(alias)
             alias.tap()
         }
         alias.typeText("nas\n")
         let link = app.secureTextFields["uri"]
         link.typeText("botd-pair://127.0.0.1:\(port)?code=0123456789ABCDEF&fp=" + fixturePin)
-        app.buttons["Pair"].tap()
+        let submit = app.buttons["Pair"]
+        waitForInteraction(submit)
+        submit.tap()
         let add = app.buttons["add-nas"]
         XCTAssertTrue(app.navigationBars["Pair Botline"].waitForNonExistence(timeout: 15))
         waitForInteraction(add)
