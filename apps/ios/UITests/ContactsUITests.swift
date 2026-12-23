@@ -106,11 +106,20 @@ final class ContactsUITests: XCTestCase {
         cancel.tap()
         waitForInteraction(pair)
         pair.tap()
+        let sheet = app.navigationBars["Pair Botline"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 20))
         let uri = app.secureTextFields["uri"]
-        XCTAssertTrue(uri.waitForExistence(timeout: 5))
+        waitForInteraction(uri)
         uri.tap()
         uri.typeText("invalid")
-        XCTAssertTrue(textContaining("Invalid pairing link").waitForExistence(timeout: 5))
+        // On smaller displays the keyboard can leave the validation row
+        // outside the visible portion of the form.
+        let error = textContaining("Invalid pairing link")
+        if !error.exists { uri.swipeUp() }
+        XCTAssertTrue(error.waitForExistence(timeout: 15))
+        let submit = sheet.buttons["Pair"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 5))
+        XCTAssertFalse(submit.isEnabled)
     }
 
     // SwiftUI exposes the destination to accessibility before the outgoing
