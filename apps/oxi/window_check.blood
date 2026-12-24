@@ -4,11 +4,13 @@ fn dispose(move fd: std.os.Fd) needs { std.sys.Net } {
     std.sys.Net.close(move fd) ?? ()
 }
 
-fn receive(fd: std.os.Fd, count: u64) -> Vec<botlib.Frame> needs { std.sys.Net } fails { std.sys.IoError } {
+fn receive(fd: std.os.Fd, count: u64) -> Vec<botlib.Frame> needs { std.sys.Net, std.sys.Stdio, std.os.Libc } fails { std.sys.IoError } {
     let reader = botlib.Reader.new()
     let frames: Vec<botlib.Frame> = []
     while frames.len() < count {
+        assert std.os.term_poll(fd.borrow().raw_fd(), std.os.POLLIN, 1000) > 0
         let data = std.bytes.Bytes.new()
+        std.sys.Stdio.eprintln("Oxi check · recv_upto")
         assert std.sys.Net.recv_upto(fd, mut data, 65536)? > 0
         let batch = reader.read(data.view_of())
         assert !reader.failed
@@ -34,11 +36,15 @@ fn activate(link: Mutex<Option<botlib.local.Link>>, mut scene: ui.Scene<Msg>, mu
     }
 }
 
-fn exercise(stage: str) -> State needs { std.sys.Net, std.sys.Unix, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+fn exercise(stage: str) -> State needs { std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    std.sys.Stdio.eprintln("Oxi check · with_prefix")
     let dir = std.r#test.TempDir.with_prefix("oxi")?
     defer dir.close_quiet()
     let path = std.path.join(dir.path(), "s")
-    let listener = std.sys.Unix.listen_with_mode(path, 1, 0o600)?
+    // TempDir is private. Avoid an extra staging path on Darwin.
+    assert path.len() < 104
+    std.sys.Stdio.eprintln("Oxi check · listen")
+    let listener = std.sys.Unix.listen(path, 1)?
     defer dispose(move listener)
     let link = Mutex.new<Option<botlib.local.Link>>(.None)
     defer shutdown(move link)
@@ -55,16 +61,22 @@ fn exercise(stage: str) -> State needs { std.sys.Net, std.sys.Unix, std.sys.Env,
     assert scene.control(settings.child("connect")) is .Some(_)
     activate(link, mut scene, mut s, settings.child("connect"))
     assert s.online
+    std.sys.Stdio.eprintln("Oxi check · accept")
     let server = std.sys.Unix.accept(listener)?
     defer dispose(move server)
+    std.sys.Stdio.eprintln("Oxi check · set_nonblocking")
     std.sys.Net.set_nonblocking(server, true)?
+    std.sys.Stdio.eprintln("Oxi check · receive")
     assert receive(server, 1)?[0].kind == "hello"
     let hello = botlib.frame(r#"{"type":"hello","protocol":1,"server":"test","role":"operator","log_id":"log","heartbeat_ms":10000}"#)
+    std.sys.Stdio.eprintln("Oxi check · send")
     std.sys.Net.send(server, hello.view_of())?
     tick(link, mut s)
+    std.sys.Stdio.eprintln("Oxi check · receive")
     let frames = receive(server, 2)?
     assert frames[0].kind == "request" && frames[1].kind == "credit"
     let snapshot = botlib.frame(sample())
+    std.sys.Stdio.eprintln("Oxi check · send")
     std.sys.Net.send(server, snapshot.view_of())?
     tick(link, mut s)
     assert writable(s.client)
@@ -79,16 +91,18 @@ fn exercise(stage: str) -> State needs { std.sys.Net, std.sys.Unix, std.sys.Env,
     if stage == "review" { return move s }
     scene.invalidate()
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    assert std.sys.Net.readable(server)? == 0
+    assert std.os.term_poll(server.borrow().raw_fd(), std.os.POLLIN, 0) == 0
     assert scene.control(panel.child("confirm")) is .Some(_)
     activate(link, mut scene, mut s, panel.child("confirm"))
     let _ = on(link, mut s, .Confirm(move review), ui.Cmds.new<Msg>())
+    std.sys.Stdio.eprintln("Oxi check · receive")
     let answer = receive(server, 1)?
     let body = botlib.field(answer[0].value, "body")
     let command = botlib.field(body, "command")
     assert botlib.text(botlib.field(command, "answer"), "option") == "deny"
-    assert std.sys.Net.readable(server)? == 0
+    assert std.os.term_poll(server.borrow().raw_fd(), std.os.POLLIN, 0) == 0
     let revoked = botlib.frame(r#"{"type":"error","code":"unauthenticated","message":"revoked"}"#)
+    std.sys.Stdio.eprintln("Oxi check · send")
     std.sys.Net.send(server, revoked.view_of())?
     tick(link, mut s)
     assert !s.online && !s.client.live && s.client.pending.is_empty()
@@ -101,18 +115,18 @@ fn sample() -> str {
 }
 
 /// Dedicated headless entry. The app never selects this path.
-pub fn check_window() -> u8 needs { std.sys.Net, std.sys.Unix, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ui.WindowHost } {
-        if (std.sys.Env.arg(0) ?? "") != "--headless-render" { return 2 }
-        let stage = std.sys.Env.var("OXI_FRAME") ?? "review"
-        let .Ok(s) = try exercise(stage) else { return 3 }
-        let width = if stage == "offline" { 420.0f32 } else { 980.0f32 }
-        let sh = ui.Window.open(width, 700.0, "Oxi", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
-        if !sh.is_open() { return 4 }
-        defer sh.close()
-        let w = ui.Scene.open<Msg>(128, width, 700.0)
-        let kind = w.step_with(s, mut sh, ui.OutlineText {}, draw)
-        if kind is .Idle { return 5 }
-        let _ = sh.present_offscreen(mut w, kind, w.wants_frame())
-        let _ = sh.present(mut w, kind, w.wants_frame())
-        0
-    }
+pub fn check_window() -> u8 needs { std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ui.WindowHost } {
+    if (std.sys.Env.arg(0) ?? "") != "--headless-render" { return 2 }
+    let stage = std.sys.Env.var("OXI_FRAME") ?? "review"
+    let .Ok(s) = try exercise(stage) else { return 3 }
+    let width = if stage == "offline" { 420.0f32 } else { 980.0f32 }
+    let sh = ui.Window.open(width, 700.0, "Oxi", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+    if !sh.is_open() { return 4 }
+    defer sh.close()
+    let w = ui.Scene.open<Msg>(128, width, 700.0)
+    let kind = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    if kind is .Idle { return 5 }
+    let _ = sh.present_offscreen(mut w, kind, w.wants_frame())
+    let _ = sh.present(mut w, kind, w.wants_frame())
+    0
+}

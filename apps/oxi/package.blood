@@ -1,11 +1,11 @@
 Package {
     name: "oxi"
     entry: "oxi.main"
-    caps: [.Net, .Clock, .Random, .Env, .Fs]
-    test_caps: [.Net, .Fs, .Env, .Clock, .Random]
+    caps: [.Stdio, .Net, .Clock, .Random, .Env, .Fs]
+    test_caps: [.Stdio, .Net, .Fs, .Env, .Clock, .Random]
     ffi: .Some { value: Ffi {} }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
-        Dep { name: "botlib", allow_ffi: true, source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "d0746fd1235eb27685c22ec01bc67c2fba6cf5d2", path: "blood" } }
+        Dep { name: "botlib", allow_ffi: true, source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "5b728f38171bedb7a7a38d5408e177248924e066", path: "blood" } }
     ]
 }
