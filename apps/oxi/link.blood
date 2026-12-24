@@ -1,0 +1,34 @@
+namespace oxi
+
+fn open(mut slot: Option<botlib.local.Link>, path: str) -> bool needs { std.os.Libc } {
+    close(mut slot)
+    let .Some(link) = botlib.local.open(path) else { return false }
+    let old = std.mem.replace(mut slot, .Some(move link))
+    if move old is .Some(previous) { previous.close() }
+    true
+}
+
+fn close(mut slot: Option<botlib.local.Link>) needs { std.os.Libc } {
+    if slot.take() is .Some(link) { link.close() }
+}
+
+fn write(mut slot: Option<botlib.local.Link>, data: std.bytes.Bytes) -> bool needs { std.os.Libc } {
+    let .Some(link) = slot.take() else { return false }
+    let ok = link.write(data.view_of(), 50)
+    let old = std.mem.replace(mut slot, .Some(move link))
+    if move old is .Some(previous) { previous.close() }
+    ok
+}
+
+fn read(mut slot: Option<botlib.local.Link>, mut data: std.bytes.Bytes) -> bool needs { std.os.Libc } {
+    let .Some(link) = slot.take() else { return false }
+    let result = link.read(0)
+    let old = std.mem.replace(mut slot, .Some(move link))
+    if move old is .Some(previous) { previous.close() }
+    match move result {
+        .Data(bytes) => { data = move bytes; true }
+        .Timeout => true
+        .Eof => false
+        .Error => false
+    }
+}

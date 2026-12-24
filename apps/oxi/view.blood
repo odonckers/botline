@@ -1,0 +1,119 @@
+namespace oxi
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let base = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(18.0) })
+    let card = v.style(ui.Style { bg: .Some(t.surface), radius: 10.0, pad: ui.Insets.all(14.0) })
+    let accent = ui.Color.from_rgb(0xff6359, 1.0)
+    let heading = v.style(ui.Style { font: ui.Font.sized(19.0, 0), color: .Some(t.text) })
+    let hint = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(ui.Color.from_rgb(0xb7b5bd, 1.0)) })
+    let primary = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0xb32b35, 1.0)), radius: 7.0, pad: ui.Insets.xy(14.0, 7.0),
+        hover_bg: .Some(ui.Color.from_rgb(0xce3740, 1.0))
+    })
+    let mark = v.style(ui.Style { bg: .Some(accent) })
+    let c = s.client
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: base }) { mut v =>
+        v.row("bar", ui.Box { gap: 10.0 }) { mut v =>
+            v.col("mark", ui.Box { w: .Fixed(20.0), gap: 2.0 }) { mut v =>
+                v.rect("cap", ui.Box { w: .Fixed(10.0), h: .Fixed(5.0), style: mark })
+                v.rect("pulse", ui.Box { w: .Fixed(20.0), h: .Fixed(6.0), style: mark })
+                v.rect("base", ui.Box { w: .Fixed(14.0), h: .Fixed(5.0), style: mark })
+            }
+            v.text("brand", "Oxi", heading)
+            v.text_box("status", s.status, .Fill, .Hug, hint)
+            if s.online {
+                v.button("disconnect", "Disconnect", .Disconnect)
+            } else {
+                v.button("settings", "Hosts", .Settings)
+            }
+        }
+        if !c.unknown.is_empty() {
+            v.label("Verify command ${c.unknown} on the original host. Writes are paused.")
+        }
+        if !s.online {
+            if s.settings && c.unknown.is_empty() {
+                v.col("settings", ui.Box { style: card, gap: 10.0 }) { mut v =>
+                    v.text("title", "Connect to botd", heading)
+                    v.label("Local socket")
+                    v.field("path", "Local botd socket path", s.path, ui.FieldSpec { w: .Fill, h: .Fixed(34.0) }, |move x| .Path(move x))
+                    v.row("mode", ui.Box { gap: 12.0 }) { mut v =>
+                        v.label(if s.bot { "Bot name" } else { "Thread ID" })
+                        v.button("switch", if s.bot { "Use thread ID" } else { "Use bot name" }, .Mode)
+                    }
+                    v.field("target", if s.bot { "Bot name" } else { "Thread ID" }, s.target, ui.FieldSpec { w: .Fill, h: .Fixed(34.0) }, |move x| .Target(move x))
+                    v.button_styled("connect", "Connect", primary, .Connect)
+                }
+            } else {
+                v.label("${s.target}  ·  ${s.path}")
+                v.button("resume", "Reconnect", .Connect)
+            }
+        }
+        if !c.error.is_empty() { v.label("Host error · ${c.error}") }
+        if c.live {
+            v.row("thread", ui.Box { gap: 12.0 }) { mut v =>
+                v.text_box("title", "${c.host.server}   /   ${c.title}", .Fill, .Hug, heading)
+                v.button("details", if s.details { "Conversation" } else { "Activity" }, .Details)
+            }
+            v.scroll("history", ui.Box { h: .Fill, style: card, gap: 10.0 }) { mut v =>
+                if s.details {
+                    v.label("Thread ${c.thread} · sequence ${c.sequence} · ${c.host.role}")
+                    for task in c.tasks {
+                        v.label("${task.title} · ${task.phase} · ${task.doing}")
+                        v.label_styled(task.id, hint)
+                    }
+                    for r in c.resolved {
+                        v.label("${r.resolution} · ${r.label}  ${r.option}")
+                        v.label_styled("${r.turn} · ${r.id}", hint)
+                    }
+                } else {
+                    for item in c.items {
+                        v.label_styled("${item.kind}  ${item.status}", hint)
+                        v.text_box("item-${item.id}", item.text, .Fill, .Hug, ui.StyleId.none())
+                    }
+                    for item in c.streaming {
+                        v.label_styled(item.kind, hint)
+                        v.label(item.text)
+                    }
+                }
+                for turn in c.turns {
+                    let active = turn.phase == "running" || turn.phase == "starting" || turn.phase == "queued"
+                    if active || s.details {
+                        v.label_styled("${turn.id} · ${turn.phase}  ${turn.outcome}", hint)
+                        if active && !turn.interrupted && writable(c) {
+                            v.button("cancel-${turn.id}", "Cancel turn", .Cancel(s.selection, c.epoch, turn.id.clone()))
+                        }
+                    }
+                }
+                for request in c.pending {
+                    v.col("review-${request.id}", ui.Box { gap: 8.0 }) { mut v =>
+                        v.text("summary", request.summary, heading)
+                        v.label(request.details)
+                        v.label_styled("Turn ${request.turn}", hint)
+                        if writable(c) {
+                            for choice in request.options {
+                                let action = Review { selection: s.selection, epoch: c.epoch, request: request.id.clone(), option: choice.id.clone() }
+                                if s.review is .Some(current) {
+                                    if current == action {
+                                        v.button("confirm", "Confirm · ${choice.label}", .Confirm(move action))
+                                        v.button("back", "Go back", .Back)
+                                    }
+                                } else {
+                                    v.button("option-${choice.id}", choice.label, .Choose(move action))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if writable(c) {
+                v.row("composer", ui.Box { gap: 8.0 }) { mut v =>
+                    v.field("message", "Message", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(36.0) }, |move x| .Draft(move x))
+                    v.button_styled("send", "Send", primary, .Send(s.selection, c.epoch))
+                }
+                v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .Send(s.selection, c.epoch))
+            }
+        }
+        v.key(ui.KeyIn.Escape, ui.Mods {}, .Back)
+    }
+}

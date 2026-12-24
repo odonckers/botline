@@ -1,8 +1,10 @@
 Package {
     name: "oxi"
     entry: "oxi.main"
+    caps: [.Clock, .Random, .Env, .Fs]
+    ffi: .Some { value: Ffi {} }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
-        Dep { name: "botlib", source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "e0d8d8696dcbc7fa071cea71ce22c226e2f913d5", path: "blood" } }
+        Dep { name: "botlib", allow_ffi: true, source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "d0746fd1235eb27685c22ec01bc67c2fba6cf5d2", path: "blood" } }
     ]
 }

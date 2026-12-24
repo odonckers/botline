@@ -1,6 +1,6 @@
 namespace oxi
 
-struct Review {
+@derive(Eq) struct Review {
     selection: u64,
     epoch: u64,
     request: str,
