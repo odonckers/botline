@@ -1,0 +1,8 @@
+Package {
+    name: "oxi"
+    entry: "oxi.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+        Dep { name: "botlib", source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "e0d8d8696dcbc7fa071cea71ce22c226e2f913d5", path: "blood" } }
+    ]
+}

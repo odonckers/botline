@@ -1,0 +1,25 @@
+namespace oxi
+
+fn deliver(mut c: botlib.client.Client, json: str) -> std.bytes.Bytes {
+    let data = botlib.frame(json)
+    c.feed(data.view_of())
+}
+
+fn connected() -> botlib.client.Client {
+    let c = botlib.client.open("t")
+    assert !c.start().is_empty()
+    assert !deliver(mut c, r#"{"type":"hello","protocol":1,"server":"test","role":"operator","log_id":"log","heartbeat_ms":1000}"#).is_empty()
+    assert deliver(mut c, r#"{"type":"snapshot","subscription":1,"sequence":7,"body":{"kind":"thread","stream":{"id":"t","version":4,"thread":{"id":"t","title":"Test","turns":[{"id":"u","state":{"phase":"running"}}],"items":[],"requests":[{"id":"r","turn":"u","details":{"kind":"approval","summary":"Edit file","options":[{"id":"allow_once","label":"Allow once"},{"id":"deny","label":"Deny"}]}}]}}}}"#).is_empty()
+    assert c.live && c.pending.len() == 1
+    move c
+}
+
+test "a previous selection cannot approve on another link with the same epoch" {
+    let first = connected()
+    let review = Review { selection: 1, epoch: first.epoch, request: "r", option: "allow_once" }
+    let next = connected()
+    assert next.epoch == first.epoch
+    assert confirm(mut next, 2, review, "wrong").is_empty()
+    assert !confirm(mut first, 1, review, "one").is_empty()
+    assert confirm(mut first, 1, review, "duplicate").is_empty()
+}

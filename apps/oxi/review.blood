@@ -1,0 +1,13 @@
+namespace oxi
+
+struct Review {
+    selection: u64,
+    epoch: u64,
+    request: str,
+    option: str,
+}
+
+fn confirm(mut c: botlib.client.Client, selection: u64, review: Review, command: str) -> std.bytes.Bytes {
+    if selection != review.selection { return std.bytes.Bytes.new() }
+    c.answer(review.epoch, command, review.request, review.option)
+}
