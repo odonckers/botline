@@ -14,12 +14,12 @@ icons="$stage/Oxi.iconset"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons"
 cp Info.plist "$app/Contents/"
 plutil -lint "$app/Contents/Info.plist"
-src=../macos/Assets.xcassets/AppIcon.appiconset
+blood build oxi.icon.main --dev -o "$stage/make-icon"
+"$stage/make-icon" "$stage/Oxi.bmp"
 for n in 16 32 128 256 512; do
-    cp "$src/Botline-$n@1x.png" "$icons/icon_${n}x${n}.png"
-    retina="$src/Botline-$n@2x.png"
-    if [ "$n" = 512 ]; then retina="$src/Botline-square.png"; fi
-    cp "$retina" "$icons/icon_${n}x${n}@2x.png"
+    sips -s format png -z "$n" "$n" "$stage/Oxi.bmp" --out "$icons/icon_${n}x${n}.png"
+    n2=$((n * 2))
+    sips -s format png -z "$n2" "$n2" "$stage/Oxi.bmp" --out "$icons/icon_${n}x${n}@2x.png"
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Oxi.icns"
 blood build --dev -o "$app/Contents/MacOS/Oxi"

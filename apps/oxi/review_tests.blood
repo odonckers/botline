@@ -9,7 +9,7 @@ fn connected() -> botlib.client.Client {
     let c = botlib.client.open("t")
     assert !c.start().is_empty()
     assert !deliver(mut c, r#"{"type":"hello","protocol":1,"server":"test","role":"operator","log_id":"log","heartbeat_ms":1000}"#).is_empty()
-    assert deliver(mut c, r#"{"type":"snapshot","subscription":1,"sequence":7,"body":{"kind":"thread","stream":{"id":"t","version":4,"thread":{"id":"t","title":"Test","turns":[{"id":"u","state":{"phase":"running"}}],"items":[],"requests":[{"id":"r","turn":"u","details":{"kind":"approval","summary":"Edit file","options":[{"id":"allow_once","label":"Allow once"},{"id":"deny","label":"Deny"}]}}]}}}}"#).is_empty()
+    assert deliver(mut c, sample()).is_empty()
     assert c.live && c.pending.len() == 1
     move c
 }

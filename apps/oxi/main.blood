@@ -7,6 +7,7 @@ enum Msg {
 }
 
 struct State {
+    input: Option<Msg> = .None,
     client: botlib.client.Client = botlib.client.open(""),
     online: bool = false,
     received: u64 = 0,

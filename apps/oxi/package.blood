@@ -1,7 +1,8 @@
 Package {
     name: "oxi"
     entry: "oxi.main"
-    caps: [.Clock, .Random, .Env, .Fs]
+    caps: [.Net, .Clock, .Random, .Env, .Fs]
+    test_caps: [.Net, .Fs, .Env, .Clock, .Random]
     ffi: .Some { value: Ffi {} }
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },

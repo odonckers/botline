@@ -1,0 +1,7 @@
+namespace oxi
+
+test "local window sends only a confirmed denial then loses authority on revocation" {
+    provide { std.sys.Host, std.os.Libc } {
+        let _ = exercise("revoked")?
+    }
+}

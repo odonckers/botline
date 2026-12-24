@@ -1,0 +1,50 @@
+namespace oxi.icon
+
+// The same sixteen-cell mark at every iconset scale, from 16 to 1024.
+fn raster(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let rows = [
+        "................", "................", ".....++++++.....", "...++######++...",
+        "...###....###...", "..+##......##+..", "..###..#...###..", "..###.##.#.###..",
+        "..###.#.##.###..", "..###...#..###..", "..+##......##+..", "...###....###...",
+        "...++######++...", ".....++++++.....", "................", "................"
+    ]
+    let b = std.bytes.Bytes.with_capacity(3145782)
+    b.push_str("BM")
+    b.push_u32_le(3145782)
+    b.push_u32_le(0)
+    b.push_u32_le(54)
+    b.push_u32_le(40)
+    b.push_u32_le(1024)
+    b.push_u32_le(1024)
+    b.push_u16_le(1)
+    b.push_u16_le(24)
+    b.push_u32_le(0)
+    b.push_u32_le(3145728)
+    for _ in 0..4 { b.push_u32_le(0) }
+    for y in 0..1024 {
+        for x in 0..1024 {
+            let pixel = rows[15 - y / 64].byte(x / 64)
+            if pixel == 35 {
+                b.push_byte(89)
+                b.push_byte(99)
+                b.push_byte(255)
+            } else if pixel == 43 {
+                b.push_byte(57)
+                b.push_byte(48)
+                b.push_byte(194)
+            } else {
+                b.push_byte(32)
+                b.push_byte(22)
+                b.push_byte(22)
+            }
+        }
+    }
+    std.sys.Fs.write(path, b.into_vec())?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let .Some(path) = std.sys.Env.arg(0) else { return 2 }
+        try { raster(path)?; 0u8 } catch { std.sys.IoError { .. } => 1u8 }
+    }
+}
