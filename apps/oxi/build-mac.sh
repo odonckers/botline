@@ -3,9 +3,12 @@ set -eu
 cd "$(dirname "$0")"
 test "$(uname -sm)" = "Darwin arm64"
 blood -V | grep '^blood 0\.0\.22 '
-blood pkg fetch --frozen
 mkdir -p .blood
 stage=$(mktemp -d "$PWD/.blood/build.XXXXXXXX")
+cp package.lock "$stage/expected.lock"
+blood pkg fetch
+cmp "$stage/expected.lock" package.lock
+blood pkg fetch --frozen
 app="$stage/Oxi.app"
 icons="$stage/Oxi.iconset"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$icons"
