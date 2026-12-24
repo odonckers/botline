@@ -1,0 +1,10 @@
+namespace oxi.probe
+
+/// Read-only entry for the pinned daemon's disposable qualification fixture.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let args = std.os.args()
+        if args.len() != 2 { return 2 }
+        oxi.inspect_session(args[0], args[1])
+    }
+}

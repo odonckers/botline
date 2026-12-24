@@ -1,34 +1,88 @@
 namespace oxi
 
-fn open(mut slot: Option<botlib.local.Link>, path: str) -> bool needs { std.os.Libc } {
-    close(mut slot)
-    let .Some(link) = botlib.local.open(path) else { return false }
-    let old = std.mem.replace(mut slot, .Some(move link))
-    if move old is .Some(previous) { previous.close() }
-    true
+// ui.run borrows its callback environment. Keep sole ownership of the linear
+// session here and lend its client to the view between I/O operations.
+fn new_link() -> Mutex<botlib.local.Session> {
+    Mutex.new(botlib.local.session("", botlib.client.open("")))
 }
 
-fn close(mut slot: Option<botlib.local.Link>) needs { std.os.Libc } {
-    if slot.take() is .Some(link) { link.close() }
+fn shutdown(move link: Mutex<botlib.local.Session>) needs { std.os.Libc } {
+    botlib.local.Session.close(link.into_inner())
 }
 
-fn write(mut slot: Option<botlib.local.Link>, data: std.bytes.Bytes) -> bool needs { std.os.Libc } {
-    let .Some(link) = slot.take() else { return false }
-    let ok = link.write(data.view_of(), 50)
-    let old = std.mem.replace(mut slot, .Some(move link))
-    if move old is .Some(previous) { previous.close() }
-    ok
-}
-
-fn read(mut slot: Option<botlib.local.Link>, mut data: std.bytes.Bytes) -> bool needs { std.os.Libc } {
-    let .Some(link) = slot.take() else { return false }
-    let result = link.read(0)
-    let old = std.mem.replace(mut slot, .Some(move link))
-    if move old is .Some(previous) { previous.close() }
-    match move result {
-        .Data(bytes) => { data = move bytes; true }
-        .Timeout => true
-        .Eof => false
-        .Error => false
+fn connect(link: Mutex<botlib.local.Session>, mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.os.Libc } {
+    if s.online { return }
+    if !s.catalog && s.target.trim().is_empty() {
+        s.status = "Enter a bot name or thread ID"
+        return
     }
+    if s.changed {
+        if !s.client.unknown.is_empty() { return }
+        s.draft = ""
+        s.details = false
+        s.review = .None
+        s.client = if s.catalog { botlib.client.inventory(s.path) }
+            else if s.bot { botlib.client.resolve(s.path, s.target) }
+            else { botlib.client.open(s.target) }
+        reset_session(link, s.path)
+        s.changed = false
+    }
+    s.selection += 1
+    s.online = link.with { mut session =>
+        std.mem.swap(mut session.client, mut s.client)
+        let connected = session.connect()
+        std.mem.swap(mut session.client, mut s.client)
+        connected
+    }
+    if s.online {
+        s.settings = false
+        s.status = "Connecting"
+        cmds.send(.Tick(s.selection))
+    } else { s.status = "Cannot verify local socket" }
+}
+
+fn reset_session(link: Mutex<botlib.local.Session>, path: str) needs { std.os.Libc } {
+    link.with { mut session =>
+        let old = std.mem.replace(mut session, botlib.local.session(path, botlib.client.open("")))
+        old.close()
+    }
+}
+
+fn disconnect(link: Mutex<botlib.local.Session>, mut s: State, why: str) needs { std.os.Libc } {
+    link.with { mut session =>
+        std.mem.swap(mut session.client, mut s.client)
+        session.disconnect()
+        std.mem.swap(mut session.client, mut s.client)
+    }
+    s.online = false
+    s.selection += 1
+    s.review = .None
+    s.status = why.clone()
+}
+
+fn transmit(link: Mutex<botlib.local.Session>, mut s: State, data: std.bytes.Bytes) needs { std.os.Libc } {
+    if data.is_empty() { return }
+    let ok = link.with { mut session =>
+        std.mem.swap(mut session.client, mut s.client)
+        let sent = session.write(data.view_of(), 50)
+        std.mem.swap(mut session.client, mut s.client)
+        sent
+    }
+    if !ok { disconnect(link, mut s, "Write failed") }
+}
+
+fn tick(link: Mutex<botlib.local.Session>, mut s: State) needs { std.os.Libc } {
+    let epoch = s.client.epoch
+    let result = link.with { mut session =>
+        std.mem.swap(mut session.client, mut s.client)
+        let progress = session.poll(0)
+        std.mem.swap(mut session.client, mut s.client)
+        progress
+    }
+    if result is .Closed {
+        disconnect(link, mut s, "Connection closed")
+        return
+    }
+    if !s.client.live || epoch != s.client.epoch { s.review = .None }
+    s.status = if s.client.live { "Connected" } else { "Synchronizing" }
 }

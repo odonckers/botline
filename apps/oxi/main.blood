@@ -3,15 +3,20 @@ namespace oxi
 enum Msg {
     Path(str), Target(str), Draft(str), Mode, Settings, Connect, Disconnect,
     Tick(u64), Send(u64, u64), Cancel(u64, u64, str),
-    Choose(Review), Confirm(Review), Back, Details,
+    Choose(Review), Confirm(Review), Back, Details, Inventory, Reopen(u64, u64, str), Bot(u64, u64, str),
+    Project(str), Profile(str), Model(str), Title(str), Create(u64, u64), Output(u64, u64, str),
 }
 
 struct State {
     input: Option<Msg> = .None,
     client: botlib.client.Client = botlib.client.open(""),
     online: bool = false,
-    received: u64 = 0,
-    sent: u64 = 0,
+    changed: bool = true,
+    catalog: bool = false,
+    project: str = "",
+    profile: str = "",
+    model: str = "",
+    title: str = "",
     path: str = "",
     target: str = "",
     bot: bool = true,
@@ -27,81 +32,74 @@ fn writable(c: botlib.client.Client) -> bool {
     c.live && c.exists && c.host.role == "operator" && c.inflight.is_empty() && c.unknown.is_empty()
 }
 
-fn disconnect(link: Mutex<Option<botlib.local.Link>>, mut s: State, why: str) needs { std.os.Libc } {
-    link.with(|mut slot| close(mut slot))
-    s.online = false
-    s.client.lost()
-    s.selection += 1
-    s.review = .None
-    s.status = why.clone()
-}
-
-fn transmit(link: Mutex<Option<botlib.local.Link>>, mut s: State, data: std.bytes.Bytes) needs { std.os.Libc, std.sys.Clock } {
-    if !data.is_empty() {
-        if link.with(|mut slot| write(mut slot, data)) { s.sent = std.sys.Clock.now() }
-        else { disconnect(link, mut s, "Write failed") }
-    }
-}
-
-fn tick(link: Mutex<Option<botlib.local.Link>>, mut s: State) needs { std.os.Libc, std.sys.Clock } {
-    let data = std.bytes.Bytes.new()
-    if !link.with(|mut slot| read(mut slot, mut data)) {
-        disconnect(link, mut s, "Connection closed")
-        return
-    }
-    if !data.is_empty() { s.received = std.sys.Clock.now() }
-    let epoch = s.client.epoch
-    let out = s.client.feed(data.view_of())
-    if s.client.closed {
-        disconnect(link, mut s, "Access lost or invalid response")
-        return
-    }
-    if !s.client.live || epoch != s.client.epoch { s.review = .None }
-    s.status = if s.client.live { "Connected" } else { "Synchronizing" }
-    let now = std.sys.Clock.now()
-    let beat = s.client.host.heartbeat_ms
-    let interval = if beat == 0 || beat > 120000 { 10000000000u64 } else { beat * 1000000 }
-    if now - s.received >= interval * 3 {
-        disconnect(link, mut s, "Connection timed out")
-    } else if !out.is_empty() {
-        transmit(link, mut s, out)
-    } else if beat > 0 && now - s.sent >= interval {
-        transmit(link, mut s, botlib.heartbeat())
-    }
-}
-
 fn fresh() -> str needs { std.sys.Random, std.sys.Clock } {
     let id = std.Uuid.v7() ?? std.Uuid.nil()
     if id == std.Uuid.nil() { "" } else { id.text() }
 }
 
-fn on(link: Mutex<Option<botlib.local.Link>>, mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
+fn on(link: Mutex<botlib.local.Session>, mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
     needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
     match move msg {
-        .Path(value) => s.path = move value
-        .Target(value) => s.target = move value
+        .Path(value) => { s.path = move value; s.changed = true }
+        .Target(value) => { s.target = move value; s.changed = true }
         .Draft(value) => s.draft = move value
-        .Mode => s.bot = !s.bot
+        .Mode => { s.bot = !s.bot; s.changed = true }
         .Settings => s.settings = !s.settings
         .Details => s.details = !s.details
         .Back => s.review = .None
         .Disconnect => disconnect(link, mut s, "Disconnected")
         .Connect => {
-            if !s.online && !s.target.trim().is_empty() {
-                if link.with(|mut slot| open(mut slot, s.path)) {
-                    s.online = true
-                    s.received = std.sys.Clock.now()
-                    s.selection += 1
-                    if s.client.unknown.is_empty() {
-                        s.client = if s.bot { botlib.client.resolve(s.path, s.target) } else { botlib.client.open(s.target) }
-                    }
-                    s.settings = false
-                    s.status = "Connecting"
-                    let hello = s.client.start()
-                    transmit(link, mut s, hello)
-                    cmds.send(.Tick(s.selection))
-                } else { s.status = "Cannot verify local socket" }
-            } else { s.status = "Enter a bot name or thread ID" }
+            if s.settings && s.catalog { s.catalog = false; s.changed = true }
+            connect(link, mut s, mut cmds)
+        }
+        .Inventory => {
+            if s.client.unknown.is_empty() && s.client.inflight.is_empty() {
+                if s.online { disconnect(link, mut s, "Disconnected") }
+                s.catalog = true
+                s.changed = true
+                connect(link, mut s, mut cmds)
+            }
+        }
+        .Reopen(selection, epoch, thread) => {
+            if s.selection == selection && s.client.reopen(epoch, thread) is .Some(next) {
+                disconnect(link, mut s, "Disconnected")
+                s.client = next.clone()
+                s.catalog = false
+                s.bot = false
+                s.target = move thread
+                s.draft = ""
+                reset_session(link, s.path)
+                connect(link, mut s, mut cmds)
+            }
+        }
+        .Bot(selection, epoch, name) => {
+            if s.selection == selection && s.client.epoch == epoch && s.client.live && s.catalog
+                && s.client.inflight.is_empty() && s.client.unknown.is_empty() {
+                disconnect(link, mut s, "Disconnected")
+                s.catalog = false
+                s.bot = true
+                s.target = move name
+                s.changed = true
+                connect(link, mut s, mut cmds)
+            }
+        }
+        .Project(value) => s.project = move value
+        .Profile(value) => s.profile = move value
+        .Model(value) => s.model = move value
+        .Title(value) => s.title = move value
+        .Create(selection, epoch) => {
+            if selection == s.selection {
+                let spec = botlib.client.Session { project: s.project.clone(), profile: s.profile.clone(),
+                    model: s.model.clone(), title: s.title.clone() }
+                let frame = s.client.create_session(epoch, fresh(), fresh(), spec)
+                transmit(link, mut s, frame)
+            }
+        }
+        .Output(selection, epoch, item) => {
+            if selection == s.selection {
+                let frame = s.client.item_output(epoch, item)
+                transmit(link, mut s, frame)
+            }
         }
         .Tick(selection) => {
             if s.online && selection == s.selection {
@@ -143,9 +141,9 @@ fn on(link: Mutex<Option<botlib.local.Link>>, mut s: State, move msg: Msg, move 
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
-        let link = Mutex.new<Option<botlib.local.Link>>(.None)
+        let link = new_link()
         let result = ui.run("Oxi", 980.0, 700.0, State {}, draw, |mut s, move msg, move cmds| on(link, mut s, move msg, move cmds))
-        if link.into_inner() is .Some(rest) { rest.close() }
+        shutdown(move link)
         result
     }
 }

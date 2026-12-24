@@ -20,11 +20,8 @@ fn receive(fd: std.os.Fd, count: u64) -> Vec<botlib.Frame> needs { std.sys.Net, 
     move frames
 }
 
-fn shutdown(move link: Mutex<Option<botlib.local.Link>>) needs { std.os.Libc } {
-    if link.into_inner() is .Some(rest) { rest.close() }
-}
 
-fn activate(link: Mutex<Option<botlib.local.Link>>, mut scene: ui.Scene<Msg>, mut s: State, id: ui.Id)
+fn activate(link: Mutex<botlib.local.Session>, mut scene: ui.Scene<Msg>, mut s: State, id: ui.Id)
     needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
     scene.input_with(mut s, .Activate { id }, draw, |mut state, move msg, move cmds| {
         state.input = .Some(move msg)
@@ -49,7 +46,7 @@ fn exercise(stage: str) -> State needs { std.sys.Net, std.sys.Unix, std.sys.Stdi
     std.sys.Stdio.eprintln("Oxi check · listen")
     let listener = std.sys.Unix.listen(path, 1)?
     defer dispose(move listener)
-    let link = Mutex.new<Option<botlib.local.Link>>(.None)
+    let link = new_link()
     defer shutdown(move link)
     let s = State { path: "relative", target: "t", bot: false }
     let _ = on(link, mut s, .Connect, ui.Cmds.new<Msg>())
@@ -60,7 +57,7 @@ fn exercise(stage: str) -> State needs { std.sys.Net, std.sys.Unix, std.sys.Stdi
     let settings = ui.key("root").child("settings")
     scene.invalidate()
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
-    s.path = path.clone()
+    let _ = on(link, mut s, .Path(path.clone()), ui.Cmds.new<Msg>())
     assert scene.control(settings.child("connect")) is .Some(_)
     activate(link, mut scene, mut s, settings.child("connect"))
     assert s.online
@@ -131,5 +128,32 @@ pub fn check_window() -> u8 needs { std.sys.Net, std.sys.Unix, std.sys.Stdio, st
     if kind is .Idle { return 5 }
     let _ = sh.present_offscreen(mut w, kind, w.wants_frame())
     let _ = sh.present(mut w, kind, w.wants_frame())
+    0
+}
+
+pub fn inspect_session(path: str, thread: str) -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Random, std.sys.Stdio } {
+    let link = new_link()
+    defer shutdown(move link)
+    let s = State { path: path.clone(), target: thread.clone(), bot: false }
+    let cursor: u64 = 0
+    for attempt in 0..2 {
+        let _ = on(link, mut s, .Connect, ui.Cmds.new<Msg>())
+        if !s.online { return 3 }
+        for i in 0..150 {
+            tick(link, mut s)
+            if !s.online { std.sys.Stdio.eprintln(s.client.error); return 4 }
+            if s.client.live && s.client.exists && i >= 8 { break }
+            std.sys.Clock.sleep(std.time.millis(15))
+        }
+        if !writable(s.client) || s.client.thread != thread || s.client.title != "Hudson" { return 5 }
+        if attempt == 1 && cursor != s.client.sequence { return 6 }
+        cursor = s.client.sequence
+        let scene = ui.Scene.open<Msg>(128, 980.0, 700.0)
+        let shell = ui.FakeShell {}
+        let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
+        assert scene.control(ui.key("root").child("composer").child("send")) is .Some(_)
+        disconnect(link, mut s, "Disconnected")
+    }
+    std.sys.Stdio.eprintln("Oxi · Hudson reopened at sequence $cursor")
     0
 }
