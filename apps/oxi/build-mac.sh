@@ -19,7 +19,7 @@ for n in 16 32 128 256 512; do
     cp "$retina" "$icons/icon_${n}x${n}@2x.png"
 done
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Oxi.icns"
-blood --frozen build --dev -o "$app/Contents/MacOS/Oxi"
+blood build --dev -o "$app/Contents/MacOS/Oxi"
 lipo -verify_arch arm64 "$app/Contents/MacOS/Oxi"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --verbose=2 "$app"
