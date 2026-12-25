@@ -31,14 +31,18 @@ static NSTextField *label(NSString *text, NSFontTextStyle style) {
 }
 
 static NSStackView *column(NSArray<NSView *> *views, CGFloat inset) {
-    NSStackView *stack = [NSStackView stackViewWithViews:views];
+    NSStackView *stack = [NSStackView new];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.alignment = NSLayoutAttributeLeading;
     stack.spacing = 12;
     stack.edgeInsets = NSEdgeInsetsMake(inset,inset,inset,inset);
     stack.detachesHiddenViews = NO;
     for (NSView *v in views) {
-        if (![v isKindOfClass:NSButton.class])
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+        [stack addArrangedSubview:v];
+    }
+    for (NSView *v in views) {
+        if ([v isDescendantOf:stack] && ![v isKindOfClass:NSButton.class])
             [v.widthAnchor constraintEqualToAnchor:stack.widthAnchor constant:-2*inset].active = YES;
     }
     return stack;
@@ -312,12 +316,19 @@ static NSViewController *controller(NSView *v) {
         NSTextField *title = label(slot[23],NSFontTextStyleTitle2);
         NSTextField *hint = label(slot[24],NSFontTextStyleBody);
         title.alignment = hint.alignment = NSTextAlignmentCenter;
-        center = [NSStackView stackViewWithViews:@[above,title,hint,discover,below]];
-        if (art) [center insertArrangedSubview:art atIndex:1];
+        center = [NSStackView new];
+        center.detachesHiddenViews = NO;
         center.orientation = NSUserInterfaceLayoutOrientationVertical;
         center.alignment = NSLayoutAttributeCenterX;
         center.spacing = 16;
-        [above.heightAnchor constraintEqualToAnchor:below.heightAnchor].active = YES;
+        [center addArrangedSubview:above];
+        if (art) [center addArrangedSubview:art];
+        [center addArrangedSubview:title];
+        [center addArrangedSubview:hint];
+        [center addArrangedSubview:discover];
+        [center addArrangedSubview:below];
+        if ([above isDescendantOf:center] && [below isDescendantOf:center])
+            [above.heightAnchor constraintEqualToAnchor:below.heightAnchor].active = YES;
         [art.widthAnchor constraintEqualToConstant:416].active = YES;
         [art.heightAnchor constraintEqualToConstant:244].active = YES;
     }
@@ -344,10 +355,9 @@ static NSViewController *controller(NSView *v) {
     self.machine = [NSTextField new];
     self.machine.placeholderString = slot[26];
     [self.machine setAccessibilityLabel:slot[26]];
-    self.machine.hidden = YES;
     NSButton *close = [NSButton buttonWithTitle:@"Close Inspector" target:self action:@selector(closeInspector:)];
     NSStackView *info = column(@[self.heading,self.machine,self.detail,self.status,[NSView new],close],16);
-    info.detachesHiddenViews = YES;
+    self.machine.hidden = YES;
     self.inspector = [NSSplitViewItem inspectorWithViewController:controller(info)];
     self.inspector.minimumThickness = 230;
     self.inspector.maximumThickness = 320;
