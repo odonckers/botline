@@ -68,19 +68,22 @@ def exercise(stack, app, directory):
         event("tick")
         return peer
 
-    def browse(server):
-        event("browse", path=server.getsockname())
+    def browse(server, switch=False):
+        if not switch:
+            event("browse", path=server.getsockname())
         peer = accept(server)
         assert read(peer)["body"]["method"] == "subscribe_management"
         send(peer, type="snapshot", subscription=1, sequence=7, body=dict(
             kind="shell", bots=[dict(id=BOT, name="Rowan", standing_thread=THREAD)],
             threads=[dict(id=THREAD, project=LOG, title="Release", archived=False)]))
         event("tick")
-        assert THREAD in json.dumps(view["display"])
+        if not switch:
+            assert THREAD in json.dumps(view["display"])
         assert view["route"] == server.getsockname()
 
-    def conversation(server):
-        event("reopen", thread=THREAD)
+    def conversation(server, switch=False, sensitive=False):
+        if not switch:
+            event("reopen", thread=THREAD)
         peer = accept(server)
         assert read(peer)["body"]["target"]["thread"] == THREAD
         assert read(peer)["type"] == "credit"
@@ -89,6 +92,11 @@ def exercise(stack, app, directory):
         thread = dict(id=THREAD, project=LOG, title="Release", requests=[request],
                       turns=[dict(id="u", state=dict(phase="running"))],
                       items=[dict(id="m", turn="u", content=dict(user_message=dict(text="Verify release")))])
+        if focused:
+            last = "Token: synthetic" if sensitive else "Release checked"
+            thread["items"].extend([
+                dict(id="reply", turn="u", content=dict(harness=dict(kind="text", text=last))),
+                dict(id="tool", turn="u", content=dict(harness=dict(kind="tool", name="Internal tool")))])
         send(peer, type="snapshot", subscription=1, sequence=7, body=dict(
             kind="thread", stream=dict(id=THREAD, version=1, thread=thread)))
         event("tick")
@@ -99,15 +107,23 @@ def exercise(stack, app, directory):
         return peer
 
     a, b = listen("a"), listen("b")
+    focused = "--conversations" in sys.argv
+    if focused:
+        assert view["conversations"][0]["key"] == ""
     browse(a)
     before = scope(view)
+    if focused:
+        bot, plain = view["conversations"]
+        assert bot["key"] and plain["key"] and plain["key"] != bot["key"]
+        assert a.getsockname() not in plain["key"]
     event("bot", id="Rowan")
     assert scope(view) == before
     event("bot", id=BOT)
     standing = accept(a)
     assert read(standing)["body"]["method"] == "subscribe_management"
     send(standing, type="snapshot", subscription=1, sequence=7, body=dict(
-        kind="shell", bots=[dict(id=BOT, name="Rowan", standing_thread=THREAD)]))
+        kind="shell", bots=[dict(id=BOT, name="Rowan", standing_thread=THREAD)],
+        tasks=[dict(id="task", bot=BOT, title="Checks", phase="running")]))
     event("tick")
     assert read(standing)["body"]["target"]["thread"] == THREAD
     assert read(standing)["type"] == "credit"
@@ -117,6 +133,33 @@ def exercise(stack, app, directory):
         kind="thread", stream=dict(id=THREAD, version=1, thread=thread)))
     event("tick")
     assert view["display"]["bot"] == BOT and view["display"]["writable"]
+    if focused:
+        selected = view["conversations"][0]
+        assert selected["selected"] and selected["key"] == bot["key"]
+        assert selected["tasks"] == [dict(id="task", title="Checks", status="running")]
+        event("reopen", thread=THREAD, **before)
+        quiet(standing)
+        event("reopen", thread=THREAD)
+        browse(a, switch=True)
+        peer = conversation(a, switch=True)
+        row = view["conversations"][1]
+        assert row["selected"] and row["key"] == plain["key"]
+        assert row["preview"] == "Release checked" and not row["tasks"]
+        browse(a)
+        assert view["conversations"][1]["preview"] == "Release checked"
+        browse(b)
+        other = view["conversations"][1]
+        assert row["title"] == other["title"] and other["key"] != row["key"]
+        assert not other["preview"]
+        peer = conversation(b, sensitive=True)
+        assert not view["conversations"][1]["preview"]
+        send(peer, type="error", code="unauthenticated", message="revoked")
+        event("tick")
+        assert not view["conversations"][0]["key"]
+        assert "Verify release" not in json.dumps(view["conversations"])
+        browse(b)
+        assert not view["conversations"][1]["preview"]
+        return
     event("disconnect")
     assert not view["online"] and not view["display"]["verified"]
     event("reconnect")

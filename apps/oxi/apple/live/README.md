@@ -58,3 +58,11 @@ at build time to use a local copy matching the pinned checksums.
 Launch the printed app directly. In Machines enter a private local socket path
 and select Browse. Choose a session, type a draft, switch machines and reopen
 the original session to verify restoration. No fixture starts with the app.
+
+`conversations` contains verified bot and plain session rows. Persist only nonempty
+`key` values for device-local pin order. An unavailable row has an empty key.
+Previews use a short observed message line with common sensitive patterns omitted.
+Summaries stay in memory for the current route and clear on disconnect or revocation.
+Use the existing scoped `bot` or `reopen` events. From a thread, Blood refreshes
+Sessions and rechecks the exact destination before opening it.
+Run `python3 check.py --conversations` after the fixture build.

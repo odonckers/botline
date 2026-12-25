@@ -9,7 +9,7 @@ case "${1:-}" in
 esac
 mkdir -p .blood
 stage=$(mktemp -d "$PWD/.blood/live.XXXXXXXX")
-cp ../../link.blood ../../session_state.blood ../../review.blood ../../package.lock bridge.blood "$stage/"
+cp ../../link.blood ../../session_state.blood ../../review.blood ../../package.lock bridge.blood conversations.blood "$stage/"
 sed '/^pub fn main(/,$d' ../../main.blood > "$stage/handlers.blood"
 
 # Keep the projector pure. Its separate callback and legacy confirm entry are excluded.

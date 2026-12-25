@@ -3,6 +3,8 @@ namespace oxi
 struct Live {
     state: State = State {},
     token: str = "",
+    rows: Vec<Conversation> = [],
+    destination: str = "",
 }
 
 // Session.connect checks the local peer UID. Session.poll binds the server,
@@ -46,6 +48,7 @@ struct LiveHeader {
     status: str,
     online: bool,
     catalog: bool,
+    conversations: Vec<Conversation>,
 }
 
 fn live_snapshot(live: Live) -> str needs { std.os.Libc } {
@@ -55,7 +58,7 @@ fn live_snapshot(live: Live) -> str needs { std.os.Libc } {
         binding: display_binding(s.client, d), route: s.route.clone(), selection: "${s.selection}",
         epoch: "${s.client.epoch}", review: live.token.clone(), status: s.status.clone(),
         draft: if display_writable(s.client, d) { draft(s) } else { "" },
-        online: s.online, catalog: s.catalog,
+        online: s.online, catalog: s.catalog, conversations: visible_rows(live, d),
     }
     if s.review is .Some(active) {
         h.request = active.request.clone()
@@ -76,6 +79,11 @@ fn echoed(event: std.json.Value, key: str, expected: str) -> bool {
     botlib.field(event, key).as_str() is .Some(value) && value == expected
 }
 
+fn matches_scope(s: State, d: DisplayScope, event: std.json.Value) -> bool {
+    echoed(event, "route", s.route) && echoed(event, "selection", "${s.selection}")
+        && echoed(event, "epoch", "${s.client.epoch}") && echoed(event, "binding", display_binding(s.client, d))
+}
+
 fn apply_live(link: Mutex<Vec<Route>>, mut s: State, mut token: str, event: std.json.Value)
     needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
     let kind = botlib.text(event, "type")
@@ -87,8 +95,7 @@ fn apply_live(link: Mutex<Vec<Route>>, mut s: State, mut token: str, event: std.
     if kind == "confirm" || kind == "send" { step_live(link, mut s, .Tick(s.selection)) }
     let d = live_scope(s)
     let c = s.client
-    if !echoed(event, "route", s.route) || !echoed(event, "selection", "${s.selection}")
-        || !echoed(event, "epoch", "${c.epoch}") || !echoed(event, "binding", display_binding(c, d)) { return }
+    if !matches_scope(s, d, event) { return }
     if kind == "disconnect" {
         step_live(link, mut s, .Disconnect)
         return
@@ -157,7 +164,32 @@ fn apply_live(link: Mutex<Vec<Route>>, mut s: State, mut token: str, event: std.
 
 fn dispatch_live(link: Mutex<Vec<Route>>, mut live: Live, event: std.json.Value)
     needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
-    apply_live(link, mut live.state, mut live.token, event)
+    let previous = live.state.selection
+    let route = live.state.route.clone()
+    let epoch = live.state.client.epoch
+    let was_live = live.state.client.live
+    let key = recent_key(live, event)
+    if !key.is_empty() {
+        live.destination = move key
+        step_live(link, mut live.state, .Inventory)
+    } else {
+        apply_live(link, mut live.state, mut live.token, event)
+        if previous != live.state.selection { live.destination = "" }
+    }
+    let s = live.state
+    if !s.online || route != s.route || (previous == s.selection && was_live && !s.client.live) {
+        live.rows.clear()
+        live.destination = ""
+    } else if s.client.live && (!was_live || epoch != s.client.epoch) {
+        let d = live_scope(s)
+        if same_display(s.client, d) {
+            update_rows(mut live, d)
+            if s.catalog && !live.destination.is_empty() { resume_recent(link, mut live) }
+        } else {
+            live.rows.clear()
+            live.destination = ""
+        }
+    }
     if live.state.review is .None { live.token = "" }
 }
 

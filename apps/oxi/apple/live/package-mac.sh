@@ -55,6 +55,6 @@ cp .blood/oxi-mac "$app/Contents/MacOS/Oxi"
 lipo -verify_arch arm64 "$app/Contents/MacOS/Oxi"
 codesign --force --sign - --timestamp=none --entitlements preview.entitlements "$app"
 codesign --verify --strict --verbose=2 "$app"
-codesign -d --entitlements - "$app" > "$root/signed.plist"
+codesign --display --entitlements - --xml "$app" > "$root/signed.plist"
 test "$(/usr/libexec/PlistBuddy -c "Print :com.apple.security.get-task-allow" "$root/signed.plist")" = false
 printf '%s\n' "$app"
