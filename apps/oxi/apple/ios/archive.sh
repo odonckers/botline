@@ -7,6 +7,9 @@ stage=$(mktemp -d "$PWD/.build/archive.XXXXXXXX")
 # Compile the same review guard as the desktop app without its window host.
 cp package.blood package.lock mount.blood smoke.blood ../../review.blood "$stage/"
 cd "$stage"
+cp package.lock expected.lock
+blood pkg fetch
+cmp expected.lock package.lock
 blood pkg fetch --frozen
 blood test --engine native -k 'synthetic Oxi'
 blood build oxi --frozen --emit staticlib --target "${1:-ios-sim-arm64}" \
