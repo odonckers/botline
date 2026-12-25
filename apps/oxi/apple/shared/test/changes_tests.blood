@@ -1,0 +1,60 @@
+namespace oxi
+
+fn patch_item(kind: str) -> botlib.client.Item {
+    botlib.client.Item { id: "i", turn: "t", kind: kind.clone(), text: "git diff", status: "completed" }
+}
+
+fn patch_output(kind: str, patch: str) -> botlib.client.Output {
+    let json = "{\"kind\":${std.json.encode(kind)},\"output\":${std.json.encode(patch)},\"is_error\":false}"
+    botlib.client.Output { item: "i", state: "ready", result: std.json.decode<std.json.Value>(json) ?? .Null }
+}
+
+fn patch_example() -> str {
+    "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -2,2 +2,3 @@ fn\n same\n-before\n+after\n+  λ\n@@ -12 +13 @@\n-x\n+y\n--- /dev/null\n+++ b/new file\n@@ -0,0 +1 @@\n+created\n"
+}
+
+test "changes counts files hunks and both source coordinates" {
+    let d = changes([patch_item("command")], [patch_output("command", patch_example())])
+    assert !d.truncated && d.files.len() == 2
+    let f = d.files[0]
+    assert f.path == "a" && f.removed == 2 && f.added == 3
+    assert f.lines[0].kind == "hunk" && f.lines[1].kind == "context"
+    assert f.lines[2].old == "3" && f.lines[2].new == ""
+    assert f.lines[4].new == "4" && f.lines[4].text == "  λ"
+    assert f.lines[7].new == "13" && f.lines[7].old == ""
+    assert d.files[1].path == "new file"
+    assert std.json.encode(d).contains("\"truncated\":false")
+}
+
+test "changes ignores user messages wrong item pending and mismatched result" {
+    let o = patch_output("tool", patch_example())
+    let chat = patch_item("user_message")
+    chat.text = patch_example()
+    assert changes([chat], [o.clone()]).files.is_empty()
+    assert changes([patch_item("command")], [o.clone()]).files.is_empty()
+    o.item = "other"
+    assert changes([patch_item("tool")], [o.clone()]).files.is_empty()
+    o.item = "i"
+    o.state = "pending"
+    assert changes([patch_item("tool")], [o.clone()]).files.is_empty()
+}
+
+test "changes handles deletion and caps incomplete or oversized input" {
+    let items: Vec<botlib.client.Item> = [patch_item("tool")]
+    let d = changes(items, [patch_output("tool", "--- a/gone\r\n+++ /dev/null\r\n@@ -1 +0,0 @@\r\n-old\r\n")])
+    assert d.files.len() == 1 && d.files[0].path == "gone" && d.files[0].removed == 1
+    assert changes(items, [patch_output("tool", "--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old")]).truncated
+    assert changes(items, [patch_output("tool", std.text.repeat("x", 65537))]).truncated
+    assert changes(items, [patch_output("tool", "+++ b/a\n@@ -1 +1 @@\n-old\n+new")]).files.is_empty()
+}
+
+test "changes bounds rows and rejects failed tools or ambiguous IDs" {
+    let patch = "--- a/a\n+++ b/a\n@@ -0,0 +1,1000 @@\n"
+    patch.push(std.text.repeat("+line\n", 1000))
+    let output = patch_output("tool", patch)
+    let d = changes([patch_item("tool")], [output.clone()])
+    assert d.truncated && d.files[0].lines.len() == 1000 && d.files[0].added == 999
+    assert changes([patch_item("tool"), patch_item("user_message")], [output.clone()]).files.is_empty()
+    output.result = std.json.decode<std.json.Value>(r#"{"kind":"tool","is_error":true,"output":"--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x"}"#) ?? .Null
+    assert changes([patch_item("tool")], [output.clone()]).files.is_empty()
+}
