@@ -59,7 +59,7 @@ static void pixelLayer(CALayer *layer, id image) {
 - (void)play:(NSNotification *)note {
     if (self.played || !self.window.visible || self.hiddenOrHasHiddenAncestor) return;
     self.played = YES;
-    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || option(@"--capture")) return;
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || option(@"--capture") || option(@"--snapshot-dir")) return;
     NSMutableArray *frames = [NSMutableArray new];
     for (NSNumber *index in @[@0,@1,@2,@3,@2,@1]) {
         id frame = artwork([NSString stringWithFormat:@"beacon-%@.png",index],96,96);

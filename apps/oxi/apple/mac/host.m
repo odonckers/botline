@@ -9,6 +9,7 @@
 // Synchronous UTF-8 copy. No retained Blood pointers, callbacks or transport.
 #import "rows.h"
 #import "scene.h"
+#import "snapshot.h"
 static NSString *slot[27];
 uint64_t oxi_put(uint64_t index, const uint8_t *bytes, uint64_t length) {
     if (![NSThread isMainThread] || index >= 27 || (!bytes && length)) return 0;
@@ -169,6 +170,13 @@ static NSViewController *controller(NSView *v) {
     close.target = self;
     [view addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
     NSApp.mainMenu = bar;
+}
+- (void)saveSnapshot {
+    NSArray *args = NSProcessInfo.processInfo.arguments;
+    NSUInteger i = [args indexOfObject:@"--snapshot-dir"];
+    BOOL ok = i != NSNotFound && i+1 < args.count && exportWindow(self.window,args[i+1]);
+    if (!ok) fprintf(stderr,"Could not export the Oxi window.\n");
+    [self wake:ok ? 0 : -1];
 }
 - (void)reportWindow {
     [self.window displayIfNeeded];
@@ -373,7 +381,9 @@ static NSViewController *controller(NSView *v) {
     [w makeKeyAndOrderFront:nil];
     if (!empty) [w makeFirstResponder:tree];
     [NSApp activateIgnoringOtherApps:YES];
-    if (option(@"--capture")) {
+    if (option(@"--snapshot-dir")) {
+        [self performSelector:@selector(saveSnapshot) withObject:nil afterDelay:0.8];
+    } else if (option(@"--capture")) {
         [self performSelector:@selector(reportWindow) withObject:nil afterDelay:1.0];
     }
 }
