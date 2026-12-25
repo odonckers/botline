@@ -139,17 +139,19 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 for request in c.pending {
                     v.col("review-${request.id}", ui.Box { gap: 8.0 }) { mut v =>
                         v.text_box("summary", request.summary, .Fill, .Hug, heading)
-                        if s.details {
+                        if s.details || (s.review is .Some(active) && active.request == request.id) {
                             v.text_box("payload", request.details, .Fill, .Hug, ui.StyleId.none())
                         } else {
                             v.label_styled("Review the action before confirming. Open Activity for exact details.", hint)
                         }
-                        v.label_styled("Turn ${request.turn}", hint)
+                        v.label_styled(if request.agent { "Thread ${c.thread}" } else { "Thread ${c.thread} · Turn ${request.turn}" }, hint)
                         if writable(c) {
                             for choice in request.options {
-                                let action = Review { selection: s.selection, epoch: c.epoch, request: request.id.clone(), option: choice.id.clone() }
+                                let action = offered(s.route, s.selection, c, request, choice)
+                                if !current_review(s.route, s.selection, c, action) { continue }
                                 if s.review is .Some(current) {
                                     if current == action {
+                                        v.text_box("consequence", "Send “${choice.label}” to ${c.host.server} for this request.", .Fill, .Hug, ui.StyleId.none())
                                         v.button_box("confirm", "Confirm · ${choice.label}", .Fill, .Fixed(36.0), ui.StyleId.none(), .Confirm(move action))
                                         v.button_box("back", "Go back", .Fixed(118.0), .Fixed(36.0), ui.StyleId.none(), .Back)
                                     }
@@ -163,7 +165,9 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             }
             if writable(c) {
                 v.row("composer", ui.Box { gap: 8.0 }) { mut v =>
-                    v.field("message", "Message", s.draft, ui.FieldSpec { w: .Fill, h: .Fixed(36.0) }, |move x| .Draft(move x))
+                    let selection = s.selection
+                    let epoch = c.epoch
+                    v.field("message", "Message", draft(s), ui.FieldSpec { w: .Fill, h: .Fixed(36.0) }, |move x| .Draft(selection, epoch, move x))
                     v.button_box("send", "Send", .Fixed(100.0), .Fixed(36.0), primary, .Send(s.selection, c.epoch))
                 }
                 v.key(ui.KeyIn.Enter, ui.Mods { cmd: true }, .Send(s.selection, c.epoch))

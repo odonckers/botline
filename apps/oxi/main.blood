@@ -1,7 +1,7 @@
 namespace oxi
 
 enum Msg {
-    Path(str), Target(str), Draft(str), Mode, Settings, Connect, Disconnect,
+    Path(str), Target(str), Draft(u64, u64, str), Mode, Settings, Connect, Disconnect,
     Tick(u64), Send(u64, u64), Cancel(u64, u64, str),
     Choose(Review), Confirm(Review), Back, Details, Inventory, Reopen(u64, u64, str), Bot(u64, u64, str),
     Project(str), Profile(str), Model(str), Title(str), Create(u64, u64), Output(u64, u64, str),
@@ -20,7 +20,8 @@ struct State {
     path: str = "",
     target: str = "",
     bot: bool = true,
-    draft: str = "",
+    route: str = "",
+    drafts: Vec<Draft> = [],
     status: str = "Disconnected",
     selection: u64 = 0,
     settings: bool = true,
@@ -37,19 +38,19 @@ fn fresh() -> str needs { std.sys.Random, std.sys.Clock } {
     if id == std.Uuid.nil() { "" } else { id.text() }
 }
 
-fn on(link: Mutex<botlib.local.Session>, mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
+fn on(link: Mutex<Vec<Route>>, mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
     needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
     match move msg {
-        .Path(value) => { s.path = move value; s.changed = true }
-        .Target(value) => { s.target = move value; s.changed = true }
-        .Draft(value) => s.draft = move value
-        .Mode => { s.bot = !s.bot; s.changed = true }
+        .Path(value) => { if !s.online { s.path = move value; s.changed = true } }
+        .Target(value) => { if !s.online { s.target = move value; s.changed = true } }
+        .Draft(selection, epoch, value) => edit(mut s, selection, epoch, move value)
+        .Mode => { if !s.online { s.bot = !s.bot; s.changed = true } }
         .Settings => s.settings = !s.settings
         .Details => s.details = !s.details
         .Back => s.review = .None
         .Disconnect => disconnect(link, mut s, "Disconnected")
         .Connect => {
-            if s.settings && s.catalog { s.catalog = false; s.changed = true }
+            if !s.online && s.settings && s.catalog { s.catalog = false; s.changed = true }
             connect(link, mut s, mut cmds)
         }
         .Inventory => {
@@ -67,19 +68,19 @@ fn on(link: Mutex<botlib.local.Session>, mut s: State, move msg: Msg, move cmds:
                 s.catalog = false
                 s.bot = false
                 s.target = move thread
-                s.draft = ""
-                reset_session(link, s.path)
                 connect(link, mut s, mut cmds)
             }
         }
         .Bot(selection, epoch, name) => {
             if s.selection == selection && s.client.epoch == epoch && s.client.live && s.catalog
-                && s.client.inflight.is_empty() && s.client.unknown.is_empty() {
+                && s.client.inflight.is_empty() && s.client.unknown.is_empty()
+                && catalog_bot(s.client, name) is .Some(next) {
                 disconnect(link, mut s, "Disconnected")
                 s.catalog = false
                 s.bot = true
                 s.target = move name
-                s.changed = true
+                s.client = next.clone()
+                s.changed = false
                 connect(link, mut s, mut cmds)
             }
         }
@@ -108,11 +109,13 @@ fn on(link: Mutex<botlib.local.Session>, mut s: State, move msg: Msg, move cmds:
             }
         }
         .Send(selection, epoch) => {
-            if s.selection == selection && !s.draft.trim().is_empty() {
-                let frame = s.client.send(epoch, fresh(), fresh(), fresh(), s.draft)
+            let text = draft(s)
+            if s.selection == selection && !text.trim().is_empty() {
+                let frame = s.client.send(epoch, fresh(), fresh(), fresh(), text)
                 if !frame.is_empty() {
+                    let owner = session_scope(s.route, s.client)
+                    s.drafts.retain { d => d.owner != owner }
                     transmit(link, mut s, frame)
-                    s.draft = ""
                     cmds.focus(ui.key("root").child("composer").child("message"))
                 }
             }
@@ -124,14 +127,14 @@ fn on(link: Mutex<botlib.local.Session>, mut s: State, move msg: Msg, move cmds:
             }
         }
         .Choose(review) => {
-            if review.selection == s.selection && review.epoch == s.client.epoch && writable(s.client) {
+            if s.online && current_review(s.route, s.selection, s.client, review) {
                 s.review = .Some(move review)
             }
         }
         .Confirm(review) => {
-            if s.review is .Some(active) && active == review {
+            if s.online && s.review is .Some(active) && active == review {
                 s.review = .None
-                let frame = confirm(mut s.client, s.selection, review, fresh())
+                let frame = confirm(mut s.client, s.route, s.selection, review, fresh())
                 transmit(link, mut s, frame)
             }
         }

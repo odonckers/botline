@@ -21,7 +21,7 @@ fn receive(fd: std.os.Fd, count: u64) -> Vec<botlib.Frame> needs { std.sys.Net, 
 }
 
 
-fn activate(link: Mutex<botlib.local.Session>, mut scene: ui.Scene<Msg>, mut s: State, id: ui.Id)
+fn activate(link: Mutex<Vec<Route>>, mut scene: ui.Scene<Msg>, mut s: State, id: ui.Id)
     needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
     scene.input_with(mut s, .Activate { id }, draw, |mut state, move msg, move cmds| {
         state.input = .Some(move msg)
@@ -80,7 +80,7 @@ fn exercise(stage: str) -> State needs { std.sys.Net, std.sys.Unix, std.sys.Stdi
     std.sys.Net.send(server, snapshot.view_of())?
     tick(link, mut s)
     assert writable(s.client)
-    let review = Review { selection: s.selection, epoch: s.client.epoch, request: "r", option: "deny" }
+    let review = offered(s.route, s.selection, s.client, s.client.pending[0], s.client.pending[0].options[1])
     let _ = on(link, mut s, .Confirm(review.clone()), ui.Cmds.new<Msg>())
     scene.invalidate()
     let _ = scene.step_with(s, mut shell, ui.OutlineText {}, draw)
@@ -111,12 +111,17 @@ fn exercise(stage: str) -> State needs { std.sys.Net, std.sys.Unix, std.sys.Stdi
 }
 
 fn sample() -> str {
-    r#"{"type":"snapshot","subscription":1,"sequence":7,"body":{"kind":"thread","stream":{"id":"t","version":4,"thread":{"id":"t","title":"Test","turns":[{"id":"u","state":{"phase":"running"}}],"items":[],"requests":[{"id":"r","turn":"u","details":{"kind":"approval","summary":"Edit file","options":[{"id":"allow_once","label":"Allow once"},{"id":"deny","label":"Deny"}]}}]}}}}"#
+    r#"{"type":"snapshot","subscription":1,"sequence":7,"body":{"kind":"thread","stream":{"id":"t","version":4,"thread":{"id":"t","title":"Test","turns":[{"id":"u","state":{"phase":"running"}}],"items":[],"requests":[{"id":"r","turn":"u","details":{"kind":"approval","summary":"Read CHANGELOG.md","options":[{"id":"allow_once","label":"Allow once"},{"id":"deny","label":"Deny"}]}}]}}}}"#
 }
 
 /// Dedicated headless entry. The app never selects this path.
 pub fn check_window() -> u8 needs { std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ui.WindowHost } {
-    if (std.sys.Env.arg(0) ?? "") != "--headless-render" { return 2 }
+    let mode = std.sys.Env.arg(0) ?? ""
+    if mode == "--check-session" {
+        let .Ok(_) = try exercise("revoked") else { return 3 }
+        return 0
+    }
+    if mode != "--headless-render" { return 2 }
     let stage = std.sys.Env.var("OXI_FRAME") ?? "review"
     let .Ok(s) = try exercise(stage) else { return 3 }
     let width = if stage == "offline" { 420.0f32 } else { 980.0f32 }
