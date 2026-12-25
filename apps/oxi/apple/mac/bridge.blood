@@ -1,0 +1,18 @@
+namespace lookout
+
+extern service DisplayHost {
+    fn display_utf8(json: std.ffi.CStr) = "oxi_display_utf8"
+}
+
+fn present(json: str) -> bool needs { DisplayHost, std.mem.Arena } {
+    try {
+        DisplayHost.display_utf8(std.ffi.CStr.from_str(json)?)
+        true
+    } catch {
+        std.Malformed { .. } => false,
+    }
+}
+
+test "embedded NUL cannot truncate a display" {
+    provide { DisplayHost, std.mem.Arena } { assert !present("x\u{0}y") }
+}

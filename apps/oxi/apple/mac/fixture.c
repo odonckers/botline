@@ -22,3 +22,6 @@ uint64_t oxi_row(uint64_t kind, uint64_t id, uint64_t parent, const uint8_t *p, 
     seen[id]=kind;
     return 1;
 }
+void oxi_display_utf8(const char *json) {
+    assert(json && *json);
+}

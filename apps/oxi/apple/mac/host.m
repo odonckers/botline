@@ -11,6 +11,7 @@
 #import "scene.h"
 #import "snapshot.h"
 static NSString *slot[27];
+#import "display.h"
 uint64_t oxi_put(uint64_t index, const uint8_t *bytes, uint64_t length) {
     if (![NSThread isMainThread] || index >= 27 || (!bytes && length)) return 0;
     @autoreleasepool {
@@ -48,6 +49,8 @@ static NSStackView *column(NSArray<NSView *> *views, CGFloat inset) {
     return stack;
 }
 
+#import "controls.h"
+
 static NSViewController *controller(NSView *v) {
     NSViewController *vc = [NSViewController new];
     vc.view = v;
@@ -63,7 +66,8 @@ static NSViewController *controller(NSView *v) {
 @property NSInteger event;
 @property(strong) NSTextField *machine;
 @property(strong) NSResponder *previous;
-@property(strong) NSTextField *draft;
+@property(strong) NSTextView *draft;
+@property(strong) NSButton *send;
 @end
 
 @implementation LookoutHost
@@ -76,17 +80,25 @@ static NSViewController *controller(NSView *v) {
 - (BOOL)outlineView:(NSOutlineView *)v isItemExpandable:(id)item {
     return [(PreviewRow *)item children].count > 0;
 }
+- (NSTableRowView *)outlineView:(NSOutlineView *)v rowViewForItem:(id)item {
+    return [OxiRowView new];
+}
 - (NSView *)outlineView:(NSOutlineView *)v viewForTableColumn:(NSTableColumn *)c item:(id)item {
     PreviewRow *row = item;
     NSTextField *f = [NSTextField labelWithString:row.text];
     f.font = [NSFont preferredFontForTextStyle:NSFontTextStyleCallout options:@{}];
     f.lineBreakMode = NSLineBreakByTruncatingTail;
     f.toolTip = row.text;
+    f.textColor = NSColor.labelColor;
     NSString *symbol = @[@"",@"desktopcomputer",@"folder",@"checklist"][row.kind];
-    NSImageView *icon = [NSImageView imageViewWithImage:
-        [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil]];
-    [icon.widthAnchor constraintEqualToConstant:16].active = YES;
-    NSStackView *cell = [NSStackView stackViewWithViews:@[icon,f]];
+    NSColor *color = NSColor.secondaryLabelColor;
+    if (!receivedDisplay) {
+        if (row == byID[@3]) { color = NSColor.systemRedColor; f.font = [NSFont boldSystemFontOfSize:f.font.pointSize]; }
+        if (row == byID[@4]) { symbol = @"checkmark.circle"; color = NSColor.systemGreenColor; }
+        if (row == byID[@5]) { symbol = @"waveform"; color = NSColor.systemRedColor; }
+        if (row == byID[@6]) { symbol = @"pause.circle"; color = NSColor.systemOrangeColor; }
+    }
+    NSStackView *cell = [NSStackView stackViewWithViews:@[symbolView(symbol,nil,16,color),f]];
     cell.spacing = 6;
     [cell setAccessibilityLabel:row.text];
     return cell;
@@ -108,7 +120,7 @@ static NSViewController *controller(NSView *v) {
         [self closeInspector:nil];
         return;
     }
-    if (self.inspector.collapsed) self.previous = self.draft.currentEditor ? self.draft : self.outline;
+    if (self.inspector.collapsed) self.previous = self.window.firstResponder == self.draft ? self.draft : self.outline;
     [self wake:[sender tag]];
 }
 - (void)focusDraft:(id)sender {
@@ -191,7 +203,7 @@ static NSViewController *controller(NSView *v) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     [self menus];
-    BOOL empty = option(@"--empty");
+    BOOL empty = option(@"--empty") || (receivedDisplay && ordered.count <= 3 && ![displayV1[@"exists"] boolValue]);
     if (option(@"--dark")) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     if (option(@"--light")) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     self.split = [NSSplitViewController new];
@@ -227,20 +239,19 @@ static NSViewController *controller(NSView *v) {
     NSButton *browse = [self button:13];
     browse.title = slot[25];
     [browse setAccessibilityLabel:slot[25]];
-    NSStackView *brand = [NSStackView stackViewWithViews:@[label(@"Oxi",NSFontTextStyleHeadline)]];
-    id mark = artwork(@"header.png",627,627);
-    if (mark) {
-        NSView *icon = [NSView new];
-        icon.wantsLayer = YES;
-        pixelLayer(icon.layer,mark);
-        [icon.widthAnchor constraintEqualToConstant:24].active = YES;
-        [icon.heightAnchor constraintEqualToConstant:24].active = YES;
-        [brand insertArrangedSubview:icon atIndex:0];
+    NSStackView *brand = [NSStackView stackViewWithViews:@[markView(24),label(@"Oxi",NSFontTextStyleHeadline)]];
+    LookoutArt *rail = [[LookoutArt alloc] initWithFrame:NSMakeRect(0,0,208,122)];
+    NSMutableArray *railViews = [NSMutableArray arrayWithObjects:brand,head,list,nil];
+    if (rail && !empty) {
+        [railViews addObject:rail];
+        [rail.heightAnchor constraintEqualToAnchor:rail.widthAnchor multiplier:61.0/104.0].active = YES;
+        rail.played = YES;
     }
-    NSStackView *side = column(@[brand,head,list,browse],12);
+    [railViews addObject:browse];
+    NSStackView *side = column(railViews,12);
     NSSplitViewItem *sidebar = [NSSplitViewItem sidebarWithViewController:controller(side)];
     sidebar.minimumThickness = 210;
-    sidebar.maximumThickness = 340;
+    sidebar.maximumThickness = 280;
     sidebar.preferredThicknessFraction = 0.19;
     sidebar.canCollapse = YES;
     [self.split addSplitViewItem:sidebar];
@@ -249,39 +260,69 @@ static NSViewController *controller(NSView *v) {
     BOOL tools = NO;
     for (PreviewRow *r in ordered) {
         if (r.kind == 4) {
-            NSRange breakAt = [r.text rangeOfString:@"\n"];
-            if (breakAt.location != NSNotFound) {
-                [stream addObject:label([r.text substringToIndex:breakAt.location],NSFontTextStyleHeadline)];
+            NSRange split = [r.text rangeOfString:@"\n"];
+            BOOL user = !receivedDisplay && r == byID[@8];
+            if (stream.count) [stream addObject:space(4)];
+            if (split.location != NSNotFound && !user) {
+                NSString *name = [r.text substringToIndex:split.location];
+                NSTextField *speaker = label(name,NSFontTextStyleHeadline);
+                speaker.font = [NSFont systemFontOfSize:MAX(14,speaker.font.pointSize) weight:NSFontWeightSemibold];
+                NSView *avatar = receivedDisplay ? symbolView(@"text.bubble",nil,28,NSColor.secondaryLabelColor) : markView(28);
+                NSStackView *byline = [NSStackView stackViewWithViews:@[avatar,speaker,[NSView new]]];
+                byline.spacing = 12;
+                [stream addObject:byline];
             }
-            NSTextField *message = label(breakAt.location == NSNotFound ? r.text :
-                [r.text substringFromIndex:NSMaxRange(breakAt)],NSFontTextStyleBody);
-            message.font = [NSFont systemFontOfSize:MAX(16,message.font.pointSize)];
-            [stream addObject:message];
+            [stream addObject:bubble(split.location == NSNotFound ? r.text :
+                [r.text substringFromIndex:NSMaxRange(split)],user)];
         }
         if (r.kind == 5) {
             if (!tools) {
-                [stream addObject:label(slot[4],NSFontTextStyleSubheadline)];
+                [stream addObject:space(3)];
+                NSStackView *caption = [NSStackView stackViewWithViews:@[label(slot[4],NSFontTextStyleSubheadline),[NSView new]]];
+                if (!receivedDisplay) {
+                    NSProgressIndicator *meter = [NSProgressIndicator new];
+                    meter.indeterminate = NO;
+                    meter.maxValue = 3;
+                    meter.doubleValue = 1;
+                    meter.controlSize = NSControlSizeSmall;
+                    [meter.widthAnchor constraintEqualToConstant:80].active = YES;
+                    [meter setAccessibilityLabel:slot[3]];
+                    [caption insertArrangedSubview:meter atIndex:0];
+                }
+                [stream addObject:insetRow(caption)];
                 tools = YES;
             }
-            [stream addObject:label(r.text,NSFontTextStyleCallout)];
+            NSString *symbol = @"wrench";
+            NSColor *color = NSColor.secondaryLabelColor;
+            if (!receivedDisplay) {
+                if (r == byID[@10]) { symbol = @"checkmark.circle"; color = NSColor.systemGreenColor; }
+                if (r == byID[@11]) { symbol = @"waveform"; color = NSColor.systemRedColor; }
+                if (r == byID[@12]) { symbol = @"pause.circle"; color = NSColor.systemOrangeColor; }
+            }
+            [stream addObject:toolRow(r.text,symbol,color)];
             NSBox *line = [NSBox new];
             line.boxType = NSBoxSeparator;
-            [stream addObject:line];
+            [stream addObject:insetRow(line)];
         }
         if (r.kind == 6) {
             NSButton *deny = [self button:21], *allow = [self button:22];
             deny.enabled = allow.enabled = NO;
             NSStackView *actions = [NSStackView stackViewWithViews:@[[self button:7],[NSView new],deny,allow]];
-            NSStackView *request = column(@[label(slot[5],NSFontTextStyleHeadline),
-                label(slot[6],NSFontTextStyleBody),actions],16);
+            NSStackView *title = [NSStackView stackViewWithViews:@[
+                symbolView(@"lock",r.text,20,NSColor.systemOrangeColor),label(slot[5],NSFontTextStyleHeadline),[NSView new]]];
+            NSTextField *scope = label(slot[6],NSFontTextStyleBody);
+            scope.font = [NSFont systemFontOfSize:MAX(14,scope.font.pointSize)];
+            NSStackView *request = column(@[title,scope,actions],16);
             request.wantsLayer = YES;
             request.layer.cornerRadius = 12;
-            request.layer.backgroundColor = [NSColor colorWithWhite:0.5 alpha:0.11].CGColor;
-            [stream addObject:request];
+            request.layer.borderWidth = 1;
+            request.layer.borderColor = [NSColor colorWithWhite:0.5 alpha:0.24].CGColor;
+            request.layer.backgroundColor = [NSColor colorWithWhite:0.5 alpha:0.09].CGColor;
+            [stream addObject:insetRow(request)];
         }
     }
     NSStackView *thread = column(stream,20);
-    thread.spacing = 10;
+    thread.spacing = 9;
     NSScrollView *scroll = [NSScrollView new];
     scroll.hasVerticalScroller = YES;
     scroll.drawsBackground = NO;
@@ -299,15 +340,15 @@ static NSViewController *controller(NSView *v) {
         [thread.widthAnchor constraintLessThanOrEqualToConstant:752],
         [thread.topAnchor constraintEqualToAnchor:doc.topAnchor],
         [thread.bottomAnchor constraintEqualToAnchor:doc.bottomAnchor]]];
-    NSLayoutConstraint *fill = [thread.widthAnchor constraintEqualToAnchor:doc.widthAnchor];
-    fill.priority = 999;
+    NSLayoutConstraint *fill = [thread.widthAnchor constraintEqualToConstant:752];
+    fill.priority = 749;
     fill.active = YES;
-    NSTextField *draft = [NSTextField new];
-    self.draft = draft;
-    draft.placeholderString = slot[8];
-    draft.font = [NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}];
-    [draft setAccessibilityLabel:slot[8]];
-    NSStackView *center = column(@[scroll,draft],12);
+    self.draft = [[NSTextView alloc] initWithFrame:NSMakeRect(0,0,300,48)];
+    self.draft.editable = !receivedDisplay;
+    self.send = [NSButton buttonWithTitle:@"Send" target:nil action:NULL];
+    self.send.enabled = NO;
+    NSView *input = composer(self.draft,self.send,slot[8]);
+    NSStackView *center = column(@[scroll,input],12);
     if (empty) {
         LookoutArt *art = [[LookoutArt alloc] initWithFrame:NSMakeRect(0,0,416,244)];
         NSButton *discover = [self button:13];
@@ -385,10 +426,12 @@ static NSViewController *controller(NSView *v) {
     w.toolbar = bar;
     [tree reloadData];
     [tree expandItem:nil expandChildren:YES];
-    [tree selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+    NSInteger selected = receivedDisplay ? 1 : 2;
+    if (tree.numberOfRows > selected) [tree selectRowIndexes:[NSIndexSet indexSetWithIndex:selected] byExtendingSelection:NO];
     if (empty) sidebar.collapsed = YES;
     [w center];
     [w makeKeyAndOrderFront:nil];
+    if (!empty) [self.split.splitView setPosition:MAX(210,NSWidth(w.frame)*0.19) ofDividerAtIndex:0];
     if (!empty) [w makeFirstResponder:tree];
     [NSApp activateIgnoringOtherApps:YES];
     if (option(@"--snapshot-dir")) {
@@ -404,7 +447,11 @@ uint64_t oxi_next(void) {
     static LookoutHost *host;
     @autoreleasepool {
         if (!host) {
-            for (int i=0;i<20;i++) if (!slot[i]) return UINT64_MAX;
+            if (receivedDisplay) {
+                if (!displayV1) return UINT64_MAX;
+                mountDisplay();
+            }
+            for (int i=0;i<27;i++) if (i != 20 && !slot[i]) return UINT64_MAX;
             host = [LookoutHost new];
             [host open];
         } else {

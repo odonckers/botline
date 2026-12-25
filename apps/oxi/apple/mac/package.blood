@@ -2,7 +2,7 @@ Package {
     name: "lookout"
     entry: "lookout.main"
     ffi: .Some { value: Ffi {
-        symbols: ["oxi_put", "oxi_next", "oxi_row"]
+        symbols: ["oxi_put", "oxi_next", "oxi_row", "oxi_display_utf8"]
         macos: Link {
             c_sources: ["host.m"]
             c_flags: ["-fobjc-arc"]
