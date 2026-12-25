@@ -12,7 +12,7 @@ sh bundle-art.sh "$app"
 plutil -lint "$app/Info.plist"
 xcrun --sdk iphonesimulator clang -isysroot "$sdk" -target arm64-apple-ios17.0-simulator \
     -fobjc-arc -I "$stage" Host.m Controls.m Artwork.m tests/NativeChecks.m "$stage/libOxi.a" -framework UIKit -framework Foundation \
-    -framework QuartzCore -framework Security -o "$app/Oxi"
+    -framework CoreGraphics -framework QuartzCore -framework Security -o "$app/Oxi"
 xcrun vtool -show-build "$app/Oxi" | grep IOSSIMULATOR
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict "$app"
