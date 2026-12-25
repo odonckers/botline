@@ -56,15 +56,16 @@ uint64_t oxi_mac_receive(const char *json) {
             [liveWindow open];
             [NSApp finishLaunching];
         } else {
-            liveWindow.window.title = slot[3];
-            liveWindow.window.subtitle = slot[14];
+            liveWindow.taskTitle.stringValue = slot[3];
+            liveWindow.identity.stringValue = slot[0];
+            liveWindow.trust.stringValue = slot[2];
             NSScrollView *oldScroll = liveWindow.transcript;
             CGFloat y = NSMinY(oldScroll.documentVisibleRect);
             BOOL follow = !same || NSMaxY(oldScroll.documentVisibleRect) >= NSHeight(oldScroll.documentView.bounds)-3;
             NSScrollView *scroll = [liveWindow conversation];
             [liveWindow.center removeArrangedSubview:oldScroll];
             [oldScroll removeFromSuperview];
-            [liveWindow.center insertArrangedSubview:scroll atIndex:0];
+            [liveWindow.center insertArrangedSubview:scroll atIndex:1];
             [scroll.widthAnchor constraintEqualToAnchor:liveWindow.center.widthAnchor constant:-24].active = YES;
             liveWindow.transcript = scroll;
             [liveWindow.center layoutSubtreeIfNeeded];

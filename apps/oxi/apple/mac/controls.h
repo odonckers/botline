@@ -7,7 +7,10 @@
 - (void)drawSelectionInRect:(NSRect)dirty {
     NSRect rect = NSInsetRect(self.bounds,3,1);
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:7 yRadius:7];
-    [NSColor.controlBackgroundColor setFill];
+    BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:
+        @[NSAppearanceNameDarkAqua,NSAppearanceNameAqua]] isEqual:NSAppearanceNameDarkAqua];
+    CGFloat white = dark ? (self.emphasized ? 0.22 : 0.18) : (self.emphasized ? 0.90 : 0.94);
+    [[NSColor colorWithSRGBRed:white green:white blue:white alpha:1] setFill];
     [path fill];
     [NSColor.separatorColor setStroke];
     [path stroke];
@@ -73,7 +76,18 @@ static NSView *insetRow(NSView *v) {
         [v.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor]]];
     return wrapper;
 }
-static NSView *toolRow(NSString *text, NSString *symbol, NSColor *color) {
+@interface OxiDisclosure : NSButton
+@property(weak) NSTextField *detail;
+@end
+@implementation OxiDisclosure
+- (BOOL)isAccessibilityExpanded { return self.state == NSControlStateValueOn; }
+- (void)toggleDetail:(id)sender {
+    self.detail.hidden = ![self isAccessibilityExpanded];
+    NSAccessibilityPostNotification(self,NSAccessibilityValueChangedNotification);
+}
+@end
+
+static NSView *toolRow(NSString *text, NSString *symbol, NSColor *color, NSString *detail) {
     NSArray *parts = [text componentsSeparatedByString:@"    ·    "];
     NSTextField *name = label(parts.firstObject,NSFontTextStyleBody);
     name.font = [NSFont systemFontOfSize:MAX(14,name.font.pointSize)];
@@ -82,7 +96,24 @@ static NSView *toolRow(NSString *text, NSString *symbol, NSColor *color) {
     NSStackView *row = [NSStackView stackViewWithViews:@[symbolView(symbol,nil,18,color),name,[NSView new],state]];
     row.spacing = 10;
     [row.heightAnchor constraintGreaterThanOrEqualToConstant:25].active = YES;
-    return insetRow(row);
+    if (!detail.length) return insetRow(row);
+    NSTextField *description = label(detail,NSFontTextStyleBody);
+    description.textColor = NSColor.secondaryLabelColor;
+    OxiDisclosure *toggle = [[OxiDisclosure alloc] initWithFrame:NSZeroRect];
+    [toggle setButtonType:NSButtonTypeOnOff];
+    toggle.bezelStyle = NSBezelStyleDisclosure;
+    toggle.title = @"";
+    toggle.detail = description;
+    toggle.target = toggle;
+    toggle.action = @selector(toggleDetail:);
+    toggle.toolTip = [@"Inspect " stringByAppendingString:parts.firstObject];
+    [toggle setAccessibilityLabel:toggle.toolTip];
+    [toggle setAccessibilityHelp:@"Press Space to show or hide details."];
+    [row addArrangedSubview:toggle];
+    NSStackView *group = column(@[row,description],0);
+    group.detachesHiddenViews = YES;
+    description.hidden = YES;
+    return insetRow(group);
 }
 
 static NSView *composer(NSTextView *editor, NSButton *send, NSString *hint) {

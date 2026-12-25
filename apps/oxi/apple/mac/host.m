@@ -62,7 +62,7 @@ static NSViewController *controller(NSView *v) {
 @property(strong) NSWindow *window;
 @property(strong) NSSplitViewController *split;
 @property(strong) NSSplitViewItem *inspector;
-@property(strong) NSTextField *heading, *detail, *status;
+@property(strong) NSTextField *heading, *detail, *status, *taskTitle, *identity, *trust;
 @property(strong) NSOutlineView *outline;
 @property NSInteger event;
 @property(strong) NSTextField *machine;
@@ -299,7 +299,17 @@ static NSViewController *controller(NSView *v) {
                 if (r == byID[@11]) { symbol = @"waveform"; color = NSColor.systemRedColor; }
                 if (r == byID[@12]) { symbol = @"pause.circle"; color = NSColor.systemOrangeColor; }
             }
-            [stream addObject:toolRow(r.text,symbol,color)];
+            NSString *detail = nil;
+            if (!receivedDisplay) {
+                if (r == byID[@10]) detail = @"The release tag matches v1.0.0.";
+                if (r == byID[@11]) detail = @"38 of 46 tests reported. The run has not finished.";
+                if (r == byID[@12]) detail = joined(@[slot[27],slot[6],slot[28]]);
+            } else if (sessionView || displayV1) {
+                NSRange separator = [r.text rangeOfString:@"\n"];
+                if (separator.location != NSNotFound) detail = [r.text substringFromIndex:NSMaxRange(separator)];
+            }
+            NSString *summary = receivedDisplay && detail.length ? [r.text componentsSeparatedByString:@"\n"].firstObject : r.text;
+            [stream addObject:toolRow(summary,symbol,color,detail)];
             NSBox *line = [NSBox new];
             line.boxType = NSBoxSeparator;
             [stream addObject:insetRow(line)];
@@ -417,7 +427,7 @@ static NSViewController *controller(NSView *v) {
     NSStackView *brand = [NSStackView stackViewWithViews:@[markView(24),label(@"Oxi",NSFontTextStyleHeadline)]];
     LookoutArt *rail = [[LookoutArt alloc] initWithFrame:NSMakeRect(0,0,208,122)];
     NSMutableArray *railViews = [NSMutableArray arrayWithObjects:brand,head,list,nil];
-    if (rail && !empty) {
+    if (rail && !empty && ordered.count < 24) {
         [railViews addObject:rail];
         [rail.heightAnchor constraintEqualToAnchor:rail.widthAnchor multiplier:61.0/104.0].active = YES;
         rail.played = YES;
@@ -441,7 +451,18 @@ static NSViewController *controller(NSView *v) {
     self.send.enabled = NO;
     if (sessionView) { self.send.target = self; self.send.action = @selector(sendText:); }
     NSView *input = composer(self.draft,self.send,slot[8]);
-    NSStackView *center = column(@[scroll,input],12);
+    self.taskTitle = label(slot[3],NSFontTextStyleHeadline);
+    self.identity = label(slot[0],NSFontTextStyleBody);
+    self.trust = label(slot[2],NSFontTextStyleSubheadline);
+    self.identity.lineBreakMode = NSLineBreakByCharWrapping;
+    self.trust.lineBreakMode = NSLineBreakByCharWrapping;
+    self.trust.textColor = NSColor.secondaryLabelColor;
+    NSStackView *context = [NSStackView stackViewWithViews:@[self.taskTitle,
+        symbolView(@"desktopcomputer",nil,16,NSColor.secondaryLabelColor),self.identity,[NSView new]]];
+    context.spacing = 10;
+    NSStackView *header = column(@[context,self.trust],0);
+    header.spacing = 4;
+    NSStackView *center = column(@[header,scroll,input],12);
     self.input = input;
     self.center = center;
     if (empty && !sessionView) {
@@ -507,6 +528,7 @@ static NSViewController *controller(NSView *v) {
     NSStackView *info = column(infoItems,16);
     self.connect.hidden = YES;
     self.machine.hidden = YES;
+    [info setAccessibilityLabel:@"Activity and Memory inspector"];
     self.inspector = [NSSplitViewItem inspectorWithViewController:controller(info)];
     self.inspector.minimumThickness = 230;
     self.inspector.maximumThickness = 320;
@@ -525,8 +547,7 @@ static NSViewController *controller(NSView *v) {
     w.contentMinSize = NSMakeSize(680,440);
     NSRect visible = NSScreen.mainScreen.visibleFrame;
     [w setFrame:NSMakeRect(0,0,MIN(1360,visible.size.width-48),MIN(880,visible.size.height-48)) display:NO];
-    w.title = empty ? @"Oxi" : slot[3];
-    w.subtitle = empty ? slot[2] : [NSString stringWithFormat:@"%@   ·   %@",slot[0],slot[2]];
+    w.title = @"Oxi";
     w.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
     NSToolbar *bar = [[NSToolbar alloc] initWithIdentifier:@"Oxi"];
     bar.delegate = self;
