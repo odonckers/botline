@@ -1,7 +1,27 @@
 #import "events.h"
+#import "pins.h"
+static void checkOfflinePin(void) {
+    NSString *suite = [@"oxi.test." stringByAppendingString:NSUUID.UUID.UUIDString];
+    NSUserDefaults *device = [[NSUserDefaults alloc] initWithSuiteName:suite];
+    NSDictionary *a = @{@"key":@"fixture-peer-A",@"title":@"Same",@"preview":@"never saved"};
+    NSDictionary *replacement = @{@"key":@"fixture-peer-B",@"title":@"Same"};
+    NSMutableOrderedSet *pins = readPins(device);
+    changePin(device,pins,pinKey(a,YES),YES);
+    changePin(device,pins,pinKey(a,YES),YES);
+    changePin(device,pins,pinKey(a,NO),NO);
+    changePin(device,pins,pinKey(@{@"key":@""},YES),YES);
+    pins = readPins(device);
+    assert(pins.count == 1 && [pins containsObject:pinKey(a,YES)]);
+    assert(![pins containsObject:pinKey(replacement,YES)]);
+    assert([[device arrayForKey:PinOrder] isEqual:@[pinKey(a,YES)]]);
+    changePin(device,pins,pinKey(a,YES),NO);
+    assert(!readPins(device).count);
+    [device removePersistentDomainForName:suite];
+}
 #include <assert.h>
 int main(void) {
     @autoreleasepool {
+        checkOfflinePin();
         NSDictionary *s = @{@"binding":@"opaque · 🌲",@"route":@"a/b",@"selection":@"9007199254740993",
             @"epoch":@"18446744073709551615",@"request":@"r",@"option":@"opt",@"review":@"token"};
         NSDictionary *choice = @{@"request":@"r",@"option":@"opt"};

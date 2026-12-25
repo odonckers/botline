@@ -15,6 +15,8 @@ blood build --dev -o .blood/OxiProbe
 for mode in light dark; do
     .blood/OxiProbe "--$mode" --snapshot-dir "$out"
     test -s "$out/mac-$mode.png"
+    .blood/OxiProbe "--$mode" --compact --snapshot-dir "$out"
+    test -s "$out/compact-$mode.png"
 done
 for mode in light dark; do
     .blood/OxiProbe "--$mode" --empty --snapshot-dir "$out"

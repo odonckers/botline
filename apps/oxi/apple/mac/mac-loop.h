@@ -88,8 +88,7 @@ uint64_t oxi_mac_receive(const char *json) {
             [liveWindow.center layoutSubtreeIfNeeded];
             CGFloat bottom = MAX(0,NSHeight(scroll.documentView.bounds)-NSHeight(scroll.contentView.bounds));
             [scroll.documentView scrollPoint:NSMakePoint(0,follow ? bottom : MIN(y,bottom))];
-            [liveWindow.outline reloadData];
-            [liveWindow.outline expandItem:nil expandChildren:YES];
+            [liveWindow.navigator reload];
             if (!same) {
                 [liveWindow.draft.inputContext discardMarkedText];
                 [liveWindow.draft.undoManager removeAllActions];

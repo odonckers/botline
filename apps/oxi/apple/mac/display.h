@@ -60,9 +60,11 @@ static void mountDisplay(void) {
     roots = [NSMutableArray new];
     ordered = [NSMutableArray new];
     byID = nil;
-    slot[0] = d[@"machine"];
+    NSString *server = field(d,@"server");
+    BOOL trusted = [d[@"verified"] boolValue];
+    slot[0] = trusted && server.length && ![server containsString:@"/"] && ![server hasPrefix:@"uid:"] ? server : (trusted ? @"Local machine" : @"Choose machine");
     slot[1] = d[@"bot"];
-    slot[2] = [d[@"verified"] boolValue] ? joined(@[d[@"peer"],@"Verified"]) : @"Unverified";
+    slot[2] = trusted ? @"Verified" : @"Unverified";
     slot[3] = [d[@"title"] length] ? d[@"title"] : @"Oxi";
     slot[4] = @"Tools";
     slot[5] = @"Request";
@@ -70,7 +72,7 @@ static void mountDisplay(void) {
     slot[8] = @"Read-only";
     slot[10] = joined(@[d[@"result"],d[@"error"]]);
     slot[12] = @"No memory data supplied.";
-    slot[14] = joined(@[slot[0],slot[2]]);
+    slot[14] = joined(@[slot[0],slot[2],d[@"peer"],d[@"route"]]);
     slot[18] = @"New tabs unavailable in read-only mode";
     slot[23] = @"No conversation selected";
     slot[24] = [d[@"error"] length] ? d[@"error"] : slot[14];

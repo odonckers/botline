@@ -20,6 +20,13 @@ fn row(kind: u64, id: u64, parent: u64, text: str) -> bool needs { AppKit } {
 
 // Fixed test data only. No client, file access or approval authority.
 fn snapshot() -> bool needs { AppKit } {
+    put(29, r#"[
+        {"key":"demo-a","id":"a","title":"Verify release","preview":"The tag matches. While the tests run, I need the changelog to check for missing entries.","status":"Waiting for approval","selected":true,"tasks":[{"title":"Check tag","status":"Done"},{"title":"Run tests","status":"Running"},{"title":"Compare notes","status":"Waiting"}]},
+        {"key":"demo-b","id":"b","title":"Rowan","preview":"I grouped the notes by milestone.","status":"Done","selected":false,"tasks":[]},
+        {"key":"demo-c","id":"c","title":"Design review","preview":"Can we compare both appearances?","status":"","selected":false,"tasks":[]},
+        {"key":"demo-d","id":"d","title":"Onboarding","preview":"The welcome copy is ready for review.","status":"","selected":false,"tasks":[]},
+        {"key":"demo-e","id":"e","title":"Build times","preview":"The last three builds were faster.","status":"","selected":false,"tasks":[]}
+    ]"#) &&
     put(0, "Mac Studio · Hudson") &&
     put(1, "Rowan") &&
     put(2, "Synthetic preview") &&
@@ -28,7 +35,7 @@ fn snapshot() -> bool needs { AppKit } {
     put(5, "Read CHANGELOG.md once?") &&
     put(6, "Rowan requests one read on Mac Studio · Hudson. The file contents would enter this conversation. No files would change. Denying blocks this read.") &&
     put(7, "Details") &&
-    put(8, "Message Rowan · Draft only") &&
+    put(8, "Message · Draft only") &&
     put(9, "Activity") &&
     put(10, "Release checks") &&
     put(11, "Memory") &&
