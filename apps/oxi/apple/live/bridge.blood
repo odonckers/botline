@@ -1,0 +1,186 @@
+namespace oxi
+
+extern service LiveHost {
+    fn present(json: [u8]) -> u64 = "oxi_live_present"
+    fn next(mut json: [u8]) -> u64 = "oxi_live_next"
+}
+
+struct Live {
+    state: State = State {},
+    token: str = "",
+}
+
+// Session.connect checks the local peer UID. Session.poll binds the server,
+// role and log before any snapshot becomes live. No native label participates.
+fn live_scope(s: State) -> DisplayScope needs { std.os.Libc } {
+    let c = s.client
+    let .Some(uid) = std.os.current_euid() else { return DisplayScope {} }
+    let d = DisplayScope {
+        machine: s.route.clone(), peer: "uid:${uid}", route: s.route.clone(),
+        server: c.host.server.clone(), log_id: c.host.log_id.clone(),
+        bot: c.contact.bot.clone(), thread: c.thread.clone(), task: c.contact.task.clone(),
+        selection: s.selection, epoch: c.epoch,
+        verified: s.online && c.live && !c.closed && c.host.role == "operator",
+    }
+    if !display_writable(c, d) { return move d }
+    let binding = display_binding(c, d)
+    for p in c.pending {
+        for choice in p.options {
+            let r = offered(s.route, s.selection, c, p, choice)
+            if !current_review(s.route, s.selection, c, r) { continue }
+            d.actions.push(DisplayAction {
+                binding: binding.clone(), request: r.request.clone(), turn: r.turn.clone(),
+                option: r.option.clone(), label: r.label.clone(), agent: r.agent, details: r.details.clone(),
+                consequence: "Send “${choice.label}” for “${p.summary}” to ${c.host.server} on thread ${c.thread}, turn ${p.turn}. This answers the request once. Execution is not confirmed.",
+            })
+        }
+    }
+    move d
+}
+
+@derive(std.Json)
+struct LiveHeader {
+    binding: str,
+    route: str,
+    selection: str,
+    epoch: str,
+    review: str,
+    request: str = "",
+    option: str = "",
+    draft: str,
+    status: str,
+    online: bool,
+    catalog: bool,
+}
+
+fn live_snapshot(live: Live) -> str needs { std.os.Libc } {
+    let s = live.state
+    let d = live_scope(s)
+    let h = LiveHeader {
+        binding: display_binding(s.client, d), route: s.route.clone(), selection: "${s.selection}",
+        epoch: "${s.client.epoch}", review: live.token.clone(), status: s.status.clone(),
+        draft: if display_writable(s.client, d) { draft(s) } else { "" },
+        online: s.online, catalog: s.catalog,
+    }
+    if s.review is .Some(active) {
+        h.request = active.request.clone()
+        h.option = active.option.clone()
+    }
+    let header = std.json.encode(h)
+    let projection = display(s.client, d)
+    "${header[0..header.len - 1]},\"display\":${projection}}"
+}
+
+fn step_live(link: Mutex<Vec<Route>>, mut s: State, move msg: Msg)
+    needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
+    // The native pump supplies ticks. All state transitions still go through #9.
+    let _ = on(link, mut s, move msg, ui.Cmds.new<Msg>())
+}
+
+fn echoed(event: std.json.Value, key: str, expected: str) -> bool {
+    botlib.field(event, key).as_str() is .Some(value) && value == expected
+}
+
+fn apply_live(link: Mutex<Vec<Route>>, mut s: State, mut token: str, event: std.json.Value)
+    needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let kind = botlib.text(event, "type")
+    if kind == "tick" {
+        step_live(link, mut s, .Tick(s.selection))
+        return
+    }
+    // Process a queued revocation or resolution before accepting a decision.
+    if kind == "confirm" || kind == "send" { step_live(link, mut s, .Tick(s.selection)) }
+    let d = live_scope(s)
+    let c = s.client
+    if !echoed(event, "route", s.route) || !echoed(event, "selection", "${s.selection}")
+        || !echoed(event, "epoch", "${c.epoch}") || !echoed(event, "binding", display_binding(c, d)) { return }
+    if kind == "disconnect" {
+        step_live(link, mut s, .Disconnect)
+        return
+    }
+    if kind == "reconnect" {
+        if !s.online && !s.route.is_empty() { step_live(link, mut s, .Connect) }
+        return
+    }
+    if kind == "browse" {
+        let path = botlib.text(event, "path")
+        if !path.starts_with("/") || path.contains("\0") || !c.inflight.is_empty() || !c.unknown.is_empty() { return }
+        if s.online { step_live(link, mut s, .Disconnect) }
+        step_live(link, mut s, .Path(move path))
+        step_live(link, mut s, .Inventory)
+        return
+    }
+    if !same_display(c, d) { return }
+    if kind == "reopen" && s.catalog {
+        step_live(link, mut s, .Reopen(s.selection, c.epoch, botlib.text(event, "thread")))
+        return
+    }
+    if kind == "bot" && s.catalog {
+        for bot in c.bots {
+            if echoed(event, "id", bot.id) {
+                let name = bot.name.clone()
+                step_live(link, mut s, .Bot(s.selection, c.epoch, move name))
+                return
+            }
+        }
+        return
+    }
+    if !display_writable(c, d) { return }
+    if kind == "draft" && botlib.field(event, "text").as_str() is .Some(text) {
+        step_live(link, mut s, .Draft(s.selection, c.epoch, text.clone()))
+    } else if kind == "send" && echoed(event, "text", draft(s)) {
+        step_live(link, mut s, .Send(s.selection, c.epoch))
+    } else if kind == "choose" && s.review is .None {
+        for a in d.actions {
+            if echoed(event, "request", a.request) && echoed(event, "option", a.option) && current_action(c, d, a) {
+                let next = fresh()
+                if next.is_empty() { return }
+                let review = Review { selection: s.selection, epoch: c.epoch, owner: session_scope(s.route, c),
+                    request: a.request.clone(), turn: a.turn.clone(), agent: a.agent, details: a.details.clone(),
+                    option: a.option.clone(), label: a.label.clone() }
+                step_live(link, mut s, .Choose(move review))
+                token = move next
+                return
+            }
+        }
+    } else if (kind == "confirm" || kind == "back") && s.review is .Some(active)
+        && !token.is_empty() && echoed(event, "review", token)
+        && echoed(event, "request", active.request) && echoed(event, "option", active.option) {
+        if kind == "back" {
+            step_live(link, mut s, .Back)
+            return
+        }
+        for a in d.actions {
+            if a.request == active.request && a.option == active.option && current_action(c, d, a) {
+                let saved = active.clone()
+                step_live(link, mut s, .Confirm(move saved))
+                return
+            }
+        }
+    }
+}
+
+fn dispatch_live(link: Mutex<Vec<Route>>, mut live: Live, event: std.json.Value)
+    needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
+    apply_live(link, mut live.state, mut live.token, event)
+    if live.state.review is .None { live.token = "" }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, LiveHost } {
+        let link = new_link()
+        defer shutdown(move link)
+        let live = Live {}
+        let input = std.bytes.Bytes.zeroed(65536)
+        loop {
+            let out = std.bytes.Bytes.new()
+            out.push_str(live_snapshot(live))
+            if LiveHost.present(out.view_of()) != 1 { return 1 }
+            let n = LiveHost.next(mut input.slice_mut(0, 65536))
+            if n == 0 { return 0 }
+            if n > 65536 { return 2 }
+            let event = std.json.decode_value_bytes(input.view_of()[0..n], 8) ?? .Null
+            dispatch_live(link, mut live, event)
+        }
+    }
+}
