@@ -2,49 +2,74 @@
 static BOOL option(NSString *name) {
     return [NSProcessInfo.processInfo.arguments containsObject:name];
 }
+static id artwork(NSString *filename, size_t width, size_t height) {
+    NSString *path = [NSProcessInfo.processInfo.environment[@"OXI_ART"] stringByAppendingPathComponent:filename];
+    if (!path) return nil;
+    NSImage *image = [[NSImage alloc] initWithContentsOfFile:path];
+    CGImageRef pixels = [image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (!pixels || CGImageGetWidth(pixels)!=width || CGImageGetHeight(pixels)!=height) return nil;
+    return (__bridge id)pixels;
+}
+static void pixelLayer(CALayer *layer, id image) {
+    layer.contents = image;
+    layer.contentsGravity = kCAGravityResizeAspect;
+    layer.minificationFilter = kCAFilterNearest;
+    layer.magnificationFilter = kCAFilterNearest;
+}
 @interface LookoutArt : NSView
 @property(strong) CALayer *beacon;
+@property(strong) CALayer *scene;
+@property BOOL played;
 @end
 @implementation LookoutArt
 - (instancetype)initWithFrame:(NSRect)rect {
     self = [super initWithFrame:rect];
     if (!self) return nil;
-    NSString *path = [NSProcessInfo.processInfo.environment[@"OXI_ART"] stringByAppendingPathComponent:@"Oxi.png"];
-    NSImage *image = [[NSImage alloc] initWithContentsOfFile:path];
-    CGImageRef pixels = [image CGImageForProposedRect:NULL context:nil hints:nil];
-    if (!pixels || CGImageGetWidth(pixels)!=832 || CGImageGetHeight(pixels)!=488) return nil;
+    id still = artwork(@"Oxi.png",832,488);
+    if (!still) return nil;
     self.wantsLayer = YES;
-    self.layer.contents = (__bridge id)pixels;
-    self.layer.contentsGravity = kCAGravityResizeAspect;
-    self.layer.minificationFilter = kCAFilterNearest;
-    self.layer.magnificationFilter = kCAFilterNearest;
-    [self setAccessibilityElement:YES];
-    [self setAccessibilityRole:NSAccessibilityImageRole];
-    [self setAccessibilityLabel:@"Lookout tower above the Hudson Highlands"];
+    self.scene = [CALayer layer];
+    pixelLayer(self.scene,still);
+    [self.layer addSublayer:self.scene];
     self.beacon = [CALayer layer];
-    self.beacon.bounds = CGRectMake(0,0,6,6);
-    self.beacon.cornerRadius = 3;
-    self.beacon.backgroundColor = NSColor.systemRedColor.CGColor;
-    self.beacon.opacity = 0;
+    pixelLayer(self.beacon,nil);
     [self.layer addSublayer:self.beacon];
-    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(motion:)
+    [self setAccessibilityElement:NO];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(stop:)
         name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
-    [self motion:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stop:)
+        name:NSApplicationDidResignActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(play:)
+        name:NSApplicationDidBecomeActiveNotification object:nil];
     return self;
 }
 - (void)layout {
     [super layout];
-    self.beacon.position = CGPointMake(NSWidth(self.bounds)*305.0/416,NSHeight(self.bounds)*226.0/244);
+    CGFloat scale = MIN(NSWidth(self.bounds)/832,NSHeight(self.bounds)/488);
+    CGFloat x = (NSWidth(self.bounds)-832*scale)/2, y = (NSHeight(self.bounds)-488*scale)/2;
+    self.scene.frame = CGRectMake(x,y,832*scale,488*scale);
+    self.beacon.frame = CGRectMake(x+560*scale,y+392*scale,96*scale,96*scale);
 }
-- (void)motion:(NSNotification *)note {
-    [self.beacon removeAllAnimations];
-    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || note || option(@"--capture")) return;
-    CABasicAnimation *pulse = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    pulse.fromValue = @0;
-    pulse.toValue = @0.85;
-    pulse.duration = 0.65;
-    pulse.autoreverses = YES;
-    pulse.repeatCount = 2;
-    [self.beacon addAnimation:pulse forKey:@"lookout"];
+- (void)viewDidHide { [super viewDidHide]; [self stop:nil]; }
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (!self.window) [self stop:nil];
+}
+- (void)stop:(NSNotification *)note { [self.beacon removeAllAnimations]; }
+- (void)play:(NSNotification *)note {
+    if (self.played || !self.window.visible || self.hiddenOrHasHiddenAncestor) return;
+    self.played = YES;
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || option(@"--capture")) return;
+    NSMutableArray *frames = [NSMutableArray new];
+    for (NSNumber *index in @[@0,@1,@2,@3,@2,@1]) {
+        id frame = artwork([NSString stringWithFormat:@"beacon-%@.png",index],96,96);
+        if (!frame) return;
+        [frames addObject:frame];
+    }
+    CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"contents"];
+    a.values = frames;
+    a.calculationMode = kCAAnimationDiscrete;
+    a.duration = 0.75;
+    [self.beacon addAnimation:a forKey:@"lookout"];
 }
 @end

@@ -43,6 +43,7 @@ fn snapshot() -> bool needs { AppKit } {
     put(21, "Deny") && put(22, "Allow once") &&
     put(23, "No machine selected") &&
     put(24, "Choose a verified machine to view its conversations.") &&
+    put(25, "Browse machines") && put(26, "Machine name") &&
     row(1, 1, 0, "Mac Studio · Hudson") &&
     row(2, 2, 1, "Oxi 1.0") &&
     row(3, 3, 2, "Verify release") &&
