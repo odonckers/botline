@@ -42,15 +42,14 @@ fn history(mut page: Page, items: Vec<botlib.client.Item>, activity: bool) {
 // This adapter is read-only and only accepts the simulator's synthetic client.
 fn phone(c: botlib.client.Client, route: u64) -> Option<Page> {
     if !c.live || !c.exists || c.host.server.is_empty() { return .None }
-    let bytes = std.bytes.Bytes.new()
-    bytes.push_str(display(c, DisplayScope {}))
-    let v = std.json.decode_value_bytes(bytes.view_of(), 64) ?? .Null
+    let v = std.json.decode<std.json.Value>(display(c, simulator_scope(c))) ?? .Null
     if (botlib.field(v, "v").as_u64() ?? 0) != 1 { return .None }
     let machine = botlib.text(v, "machine")
     let peer = botlib.text(v, "peer")
     let verified = (botlib.field(v, "verified").as_bool() ?? false) && !machine.is_empty() && !peer.is_empty()
-    let context = if verified { "${machine} · ${peer}" } else { botlib.text(v, "server") }
-    let status = if verified { "Verified · Read only" } else { "Unverified · Read-only fixture" }
+    if !verified || botlib.field(v, "live").as_bool() != .Some(true) || botlib.field(v, "exists").as_bool() != .Some(true) { return .None }
+    let context = "${machine} · ${peer}"
+    let status = "Synthetic fixture · Verified · Read only"
     let title = botlib.text(v, "title")
     if title != c.title || context.is_empty() { return .None }
     if route == BROWSE {

@@ -1,0 +1,89 @@
+namespace oxi
+
+// Contract probe only. Never infer a route from a socket, peer name or display.
+// A native control retains the snapshot that created it until it is discarded.
+@derive(std.Json)
+struct PhoneEnvelope {
+    binding: str, route: str, selection: str, epoch: str,
+    review: str, request: str, option: str, display: std.json.Value,
+}
+
+fn event_probe(s: PhoneEnvelope, kind: str, request: str, option: str) -> str {
+    if kind == "tick" { return r#"{"type":"tick"}"# }
+    if s.binding.is_empty() || s.route.is_empty() || s.selection.is_empty() || s.epoch.is_empty() { return "" }
+    let binding = std.json.encode(s.binding)
+    let route = std.json.encode(s.route)
+    let selection = std.json.encode(s.selection)
+    let epoch = std.json.encode(s.epoch)
+    let base = "\"binding\":$binding,\"route\":$route,\"selection\":$selection,\"epoch\":$epoch"
+    if kind == "disconnect" || kind == "reconnect" { return "{\"type\":\"$kind\",$base}" }
+    let value = std.json.encode(request)
+    if kind == "browse" { return "{\"type\":\"browse\",$base,\"path\":$value}" }
+    if kind == "reopen" { return "{\"type\":\"reopen\",$base,\"thread\":$value}" }
+    if kind == "bot" { return "{\"type\":\"bot\",$base,\"id\":$value}" }
+    if botlib.field(s.display, "writable").as_bool() != .Some(true) { return "" }
+    if kind == "draft" || kind == "send" { return "{\"type\":\"$kind\",$base,\"text\":$value}" }
+    if request.is_empty() || option.is_empty() { return "" }
+    let id = std.json.encode(request)
+    let choice = std.json.encode(option)
+    let pair = "\"request\":$id,\"option\":$choice"
+    if kind == "choose" {
+        let actions = botlib.field(s.display, "actions")
+        if !s.review.is_empty() || !actions.is_array() { return "" }
+        let count: u64 = 0
+        for i in 0..actions.len() {
+            let row = actions.at(i) ?? .Null
+            if botlib.text(row, "request") == request && botlib.text(row, "option") == option { count += 1 }
+        }
+        if count != 1 { return "" }
+        return "{\"type\":\"choose\",$base,$pair}"
+    }
+    if (kind != "confirm" && kind != "back") || s.review.is_empty() || s.request != request || s.option != option { return "" }
+    let token = std.json.encode(s.review)
+    "{\"type\":\"$kind\",$base,$pair,\"review\":$token}"
+}
+
+test "phone event boundary preserves the captured tuple and opaque review" {
+    let .Some(c) = smoke(fixture()) else { assert false; return }
+    let d = std.json.decode<std.json.Value>(display(c, simulator_scope(c))) ?? .Null
+    let raw = PhoneEnvelope { binding: "a\"/b 🌲", route: "opaque://session/β", selection: "9007199254740993",
+        epoch: "18446744073709551615", request: "", option: "", review: "", display: d }
+    let .Ok(s) = try std.json.decode<PhoneEnvelope>(std.json.encode(raw)) else { assert false; return }
+    assert event_probe(s, "tick", "", "") == r#"{"type":"tick"}"#
+    assert event_probe(s, "choose", "read", "allow_once").is_empty()
+    assert event_probe(s, "confirm", "read", "deny").is_empty()
+    // Test-only policy offers an explicit denial. No command leaves the probe.
+    c.host.role = "operator"
+    let owner = simulator_scope(c)
+    let denial = DisplayAction { binding: display_binding(c, owner), request: "read", turn: "u", option: "deny",
+        details: c.pending[0].details.clone(), agent: false, label: "Deny", consequence: "Decline this request" }
+    owner.actions.push(denial.clone())
+    s.display = std.json.decode<std.json.Value>(display(c, owner)) ?? .Null
+    assert event_probe(s, "choose", "read", "allow_once").is_empty()
+    assert !event_probe(s, "choose", "read", "deny").is_empty()
+    let text = "line 1\n🌲"
+    for kind in ["browse", "reopen", "bot", "draft", "send", "disconnect", "reconnect"] {
+        let event = std.json.decode<std.json.Value>(event_probe(s, kind, text, "")) ?? .Null
+        assert botlib.text(event, "type") == kind && botlib.text(event, "binding") == raw.binding
+        assert botlib.text(event, "selection") == raw.selection && botlib.text(event, "epoch") == raw.epoch
+        assert botlib.text(event, "route") == raw.route
+        if kind == "browse" { assert botlib.text(event, "path") == text }
+        if kind == "reopen" { assert botlib.text(event, "thread") == text }
+        if kind == "bot" { assert botlib.text(event, "id") == text }
+        if kind == "draft" || kind == "send" { assert botlib.text(event, "text") == text }
+    }
+    // The authoritative session issues a separate review token, independent of the binding.
+    s.request = "read"
+    s.option = "deny"
+    s.review = "review/\"01🌲"
+    assert event_probe(s, "confirm", "read", "allow_once").is_empty()
+    for kind in ["back", "confirm"] {
+        let v = std.json.decode<std.json.Value>(event_probe(s, kind, "read", "deny")) ?? .Null
+        assert botlib.text(v, "type") == kind && botlib.text(v, "review") == s.review
+        assert botlib.text(v, "binding") == raw.binding && botlib.text(v, "route") == raw.route
+        assert botlib.text(v, "selection") == raw.selection && botlib.text(v, "epoch") == raw.epoch
+        assert botlib.text(v, "request") == "read" && botlib.text(v, "option") == "deny"
+    }
+    owner.selection += 1
+    assert display_confirm(mut c, owner, denial, "stale").is_empty()
+}

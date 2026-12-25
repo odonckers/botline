@@ -11,6 +11,6 @@ Use `com.apple.CoreSimulator.SimRuntime.iOS-27-1` for 27.1. Omit the argument to
 
 `oxi_snapshot` calls `oxi_display_utf8` synchronously. Copy the string before returning. `oxi_route` selects the initial stack and `oxi_mount` borrows a main-thread controller. Blood defines the rows and destinations. UIKit supplies the navigation stack, table, dynamic text, image sampling and lifecycle.
 
-The build uses `../shared/display.blood` or the file named by `OXI_DISPLAY`. Without either it announces and uses an isolated test double. `DisplayScope {}` supplies no authenticated identity. The art comes from `../art` or the pinned public Highlands commit. Only the preview animates the beacon.
+The build uses `../shared/display.blood` or the file named by `OXI_DISPLAY`. Otherwise it stages the projector from #12 at `72b5cc6`. Empty startup hides history. The simulator uses a separately pinned synthetic observer. The event contract probe runs only in tests and has no transport. The art comes from `../art` or the pinned public Highlands commit. Only the preview animates the beacon.
 
 The ABI probe also runs on Linux x86-64 with Clang 19. On the simulator the launch check compares row order to the copied projection, checks accessibility labels and minimum row heights, then captures the conversation, machine browser, activity, request, empty state and beacon endpoint. Check VoiceOver, motion changes and back navigation on the simulator separately.

@@ -10,7 +10,7 @@ fn receive(mut client: botlib.client.Client, json: str) -> std.bytes.Bytes {
 fn smoke(snapshot: str) -> Option<botlib.client.Client> {
     let c = botlib.client.open("release")
     if c.start().is_empty() { return .None }
-    let hello = r#"{"type":"hello","protocol":1,"server":"Mac Studio","role":"operator","log_id":"fixture","heartbeat_ms":1000}"#
+    let hello = r#"{"type":"hello","protocol":1,"server":"Mac Studio","role":"observer","log_id":"fixture","heartbeat_ms":1000}"#
     if receive(mut c, hello).is_empty() { return .None }
     if !receive(mut c, snapshot).is_empty() || !c.live || c.pending.len() != 1 { return .None }
     let request = c.pending[0]
