@@ -7,9 +7,11 @@
 @end
 
 // Synchronous UTF-8 copy. No retained Blood pointers, callbacks or transport.
-static NSString *slot[21];
+#import "rows.h"
+#import "scene.h"
+static NSString *slot[25];
 uint64_t oxi_put(uint64_t index, const uint8_t *bytes, uint64_t length) {
-    if (![NSThread isMainThread] || index >= 21 || (!bytes && length)) return 0;
+    if (![NSThread isMainThread] || index >= 25 || (!bytes && length)) return 0;
     @autoreleasepool {
         NSString *s = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
         if (!s) return 0;
@@ -58,23 +60,28 @@ static NSViewController *controller(NSView *v) {
 
 @implementation LookoutHost
 - (NSInteger)outlineView:(NSOutlineView *)v numberOfChildrenOfItem:(id)item {
-    return [item isEqual:@2] ? 0 : 1;
+    return item ? [(PreviewRow *)item children].count : roots.count;
 }
 - (id)outlineView:(NSOutlineView *)v child:(NSInteger)i ofItem:(id)item {
-    return item ? @([item integerValue]+1) : @0;
+    return item ? [(PreviewRow *)item children][i] : roots[i];
 }
 - (BOOL)outlineView:(NSOutlineView *)v isItemExpandable:(id)item {
-    return ![item isEqual:@2];
+    return [(PreviewRow *)item children].count > 0;
 }
-- (NSView *)outlineView:(NSOutlineView *)v viewForTableColumn:(NSTableColumn *)c item:(NSNumber *)item {
-    NSInteger i = item.integerValue;
-    NSTextField *f = [NSTextField labelWithString:slot[i]];
+- (NSView *)outlineView:(NSOutlineView *)v viewForTableColumn:(NSTableColumn *)c item:(id)item {
+    PreviewRow *row = item;
+    NSTextField *f = [NSTextField labelWithString:row.text];
     f.font = [NSFont preferredFontForTextStyle:NSFontTextStyleCallout options:@{}];
     f.lineBreakMode = NSLineBreakByTruncatingTail;
-    f.toolTip = slot[i];
+    f.toolTip = row.text;
+    NSString *symbol = @[@"",@"desktopcomputer",@"folder",@"checklist"][row.kind];
     NSImageView *icon = [NSImageView imageViewWithImage:
-        [NSImage imageWithSystemSymbolName:@[@"desktopcomputer",@"person",@"clock"][i] accessibilityDescription:nil]];
-    return [NSStackView stackViewWithViews:@[icon,f]];
+        [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil]];
+    [icon.widthAnchor constraintEqualToConstant:16].active = YES;
+    NSStackView *cell = [NSStackView stackViewWithViews:@[icon,f]];
+    cell.spacing = 6;
+    [cell setAccessibilityLabel:row.text];
+    return cell;
 }
 - (void)wake:(NSInteger)tag {
     self.event = tag;
@@ -87,7 +94,7 @@ static NSViewController *controller(NSView *v) {
 - (void)toggle:(id)sender { [self.split toggleSidebar:sender]; }
 - (void)activateRow:(id)sender {
     if (self.outline.selectedRow >= 0)
-        [self wake:[[self.outline itemAtRow:self.outline.selectedRow] isEqual:@0] ? 13 : 9];
+        [self wake:[(PreviewRow *)[self.outline itemAtRow:self.outline.selectedRow] kind] == 1 ? 13 : 9];
 }
 - (NSButton *)button:(NSInteger)i {
     NSButton *b = [NSButton buttonWithTitle:slot[i] target:self action:@selector(intent:)];
@@ -140,10 +147,18 @@ static NSViewController *controller(NSView *v) {
     [view addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
     NSApp.mainMenu = bar;
 }
+- (void)reportWindow {
+    [self.window displayIfNeeded];
+    printf("%ld\n",(long)self.window.windowNumber);
+    fflush(stdout);
+}
 - (void)open {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     [self menus];
+    BOOL empty = option(@"--empty");
+    if (option(@"--dark")) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    if (option(@"--light")) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     self.split = [NSSplitViewController new];
     self.split.splitView.vertical = YES;
     self.split.splitView.dividerStyle = NSSplitViewDividerStyleThin;
@@ -156,7 +171,7 @@ static NSViewController *controller(NSView *v) {
     tree.outlineTableColumn = col;
     tree.headerView = nil;
     tree.style = NSTableViewStyleSourceList;
-    tree.rowHeight = 26;
+    tree.rowHeight = MAX(28,ceil([NSFont preferredFontForTextStyle:NSFontTextStyleCallout options:@{}].pointSize)+12);
     tree.indentationPerLevel = 11;
     tree.backgroundColor = NSColor.clearColor;
     tree.dataSource = self;
@@ -182,13 +197,43 @@ static NSViewController *controller(NSView *v) {
     sidebar.canCollapse = YES;
     [self.split addSplitViewItem:sidebar];
 
-    NSProgressIndicator *progress = [NSProgressIndicator new];
-    progress.indeterminate = NO;
-    progress.maxValue = 2;
-    progress.doubleValue = 1;
-    [progress setAccessibilityLabel:slot[3]];
-    NSStackView *thread = column(@[label(slot[4],NSFontTextStyleBody),progress,
-        label(slot[5],NSFontTextStyleHeadline),label(slot[6],NSFontTextStyleBody),[self button:7]],20);
+    NSMutableArray *stream = [NSMutableArray new];
+    BOOL tools = NO;
+    for (PreviewRow *r in ordered) {
+        if (r.kind == 4) {
+            NSRange breakAt = [r.text rangeOfString:@"\n"];
+            if (breakAt.location != NSNotFound) {
+                [stream addObject:label([r.text substringToIndex:breakAt.location],NSFontTextStyleHeadline)];
+            }
+            NSTextField *message = label(breakAt.location == NSNotFound ? r.text :
+                [r.text substringFromIndex:NSMaxRange(breakAt)],NSFontTextStyleBody);
+            message.font = [NSFont systemFontOfSize:MAX(16,message.font.pointSize)];
+            [stream addObject:message];
+        }
+        if (r.kind == 5) {
+            if (!tools) {
+                [stream addObject:label(slot[4],NSFontTextStyleSubheadline)];
+                tools = YES;
+            }
+            [stream addObject:label(r.text,NSFontTextStyleCallout)];
+            NSBox *line = [NSBox new];
+            line.boxType = NSBoxSeparator;
+            [stream addObject:line];
+        }
+        if (r.kind == 6) {
+            NSButton *deny = [self button:21], *allow = [self button:22];
+            deny.enabled = allow.enabled = NO;
+            NSStackView *actions = [NSStackView stackViewWithViews:@[[self button:7],[NSView new],deny,allow]];
+            NSStackView *request = column(@[label(slot[5],NSFontTextStyleHeadline),
+                label(slot[6],NSFontTextStyleBody),actions],16);
+            request.wantsLayer = YES;
+            request.layer.cornerRadius = 12;
+            request.layer.backgroundColor = [NSColor colorWithWhite:0.5 alpha:0.11].CGColor;
+            [stream addObject:request];
+        }
+    }
+    NSStackView *thread = column(stream,20);
+    thread.spacing = 10;
     NSScrollView *scroll = [NSScrollView new];
     scroll.hasVerticalScroller = YES;
     scroll.drawsBackground = NO;
@@ -201,15 +246,34 @@ static NSViewController *controller(NSView *v) {
         [doc.widthAnchor constraintEqualToAnchor:scroll.contentView.widthAnchor],
         [doc.topAnchor constraintEqualToAnchor:scroll.contentView.topAnchor],
         [doc.leadingAnchor constraintEqualToAnchor:scroll.contentView.leadingAnchor],
-        [thread.leadingAnchor constraintEqualToAnchor:doc.leadingAnchor],
-        [thread.trailingAnchor constraintEqualToAnchor:doc.trailingAnchor],
+        [thread.centerXAnchor constraintEqualToAnchor:doc.centerXAnchor],
+        [thread.widthAnchor constraintLessThanOrEqualToAnchor:doc.widthAnchor],
+        [thread.widthAnchor constraintLessThanOrEqualToConstant:752],
         [thread.topAnchor constraintEqualToAnchor:doc.topAnchor],
         [thread.bottomAnchor constraintEqualToAnchor:doc.bottomAnchor]]];
+    NSLayoutConstraint *fill = [thread.widthAnchor constraintEqualToAnchor:doc.widthAnchor];
+    fill.priority = 999;
+    fill.active = YES;
     NSTextField *draft = [NSTextField new];
     draft.placeholderString = slot[8];
     draft.font = [NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}];
     [draft setAccessibilityLabel:slot[8]];
-    NSStackView *center = column(@[scroll,draft],8);
+    NSStackView *center = column(@[scroll,draft],12);
+    if (empty) {
+        LookoutArt *art = [[LookoutArt alloc] initWithFrame:NSMakeRect(0,0,416,244)];
+        if (!art) { fprintf(stderr,"Missing or invalid Oxi.png\n"); exit(3); }
+        NSView *above = [NSView new], *below = [NSView new];
+        NSTextField *title = label(slot[23],NSFontTextStyleTitle2);
+        NSTextField *hint = label(slot[24],NSFontTextStyleBody);
+        title.alignment = hint.alignment = NSTextAlignmentCenter;
+        center = [NSStackView stackViewWithViews:@[above,art,title,hint,below]];
+        center.orientation = NSUserInterfaceLayoutOrientationVertical;
+        center.alignment = NSLayoutAttributeCenterX;
+        center.spacing = 16;
+        [above.heightAnchor constraintEqualToAnchor:below.heightAnchor].active = YES;
+        [art.widthAnchor constraintEqualToConstant:416].active = YES;
+        [art.heightAnchor constraintEqualToConstant:244].active = YES;
+    }
     NSVisualEffectView *paper = [NSVisualEffectView new];
     paper.material = NSVisualEffectMaterialContentBackground;
     paper.blendingMode = NSVisualEffectBlendingModeWithinWindow;
@@ -238,17 +302,17 @@ static NSViewController *controller(NSView *v) {
     [self.split addSplitViewItem:self.inspector];
     self.inspector.collapsed = YES;
 
-    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1160,740)
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1360,880)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     self.window = w;
     w.releasedWhenClosed = NO;
     w.delegate = self;
     w.contentViewController = self.split;
-    [w setContentSize:NSMakeSize(1160,740)];
+    [w setContentSize:NSMakeSize(1360,880)];
     w.contentMinSize = NSMakeSize(680,440);
-    w.title = slot[3];
-    w.subtitle = slot[0];
+    w.title = empty ? @"Oxi" : slot[3];
+    w.subtitle = empty ? slot[2] : [NSString stringWithFormat:@"%@   ·   %@",slot[0],slot[2]];
     w.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
     NSToolbar *bar = [[NSToolbar alloc] initWithIdentifier:@"Oxi"];
     bar.delegate = self;
@@ -257,10 +321,14 @@ static NSViewController *controller(NSView *v) {
     [tree reloadData];
     [tree expandItem:nil expandChildren:YES];
     [tree selectRowIndexes:[NSIndexSet indexSetWithIndex:2] byExtendingSelection:NO];
+    if (empty) sidebar.collapsed = YES;
     [w center];
     [w makeKeyAndOrderFront:nil];
-    [w makeFirstResponder:tree];
+    if (!empty) [w makeFirstResponder:tree];
     [NSApp activateIgnoringOtherApps:YES];
+    if (option(@"--capture")) {
+        [self performSelector:@selector(reportWindow) withObject:nil afterDelay:1.0];
+    }
 }
 @end
 
@@ -277,6 +345,9 @@ uint64_t oxi_next(void) {
             if (i < 5 || i > 17 || !(i & 1) || !slot[20]) return UINT64_MAX;
             host.heading.stringValue = slot[i];
             host.detail.stringValue = slot[i+1];
+            for (PreviewRow *r in ordered) {
+                if ((i==9 && r.kind==7) || (i==11 && r.kind==8)) host.detail.stringValue = r.text;
+            }
             host.status.stringValue = slot[20];
             host.inspector.collapsed = NO;
         }

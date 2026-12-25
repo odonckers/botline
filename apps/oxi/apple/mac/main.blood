@@ -2,6 +2,7 @@ namespace lookout
 
 extern service AppKit {
     fn put(slot: u64, text: [u8]) -> u64 = "oxi_put"
+    fn row(kind: u64, id: u64, parent: u64, text: [u8]) -> u64 = "oxi_row"
     fn next() -> u64 = "oxi_next"
 }
 
@@ -11,28 +12,53 @@ fn put(slot: u64, text: str) -> bool needs { AppKit } {
     AppKit.put(slot, b.view_of()) == 1
 }
 
-// Fixed synthetic snapshot. No client, file access or approval authority.
+fn row(kind: u64, id: u64, parent: u64, text: str) -> bool needs { AppKit } {
+    let b = std.bytes.Bytes.with_capacity(text.len)
+    b.push_str(text)
+    AppKit.row(kind, id, parent, b.view_of()) == 1
+}
+
+// Fixed test data only. No client, file access or approval authority.
 fn snapshot() -> bool needs { AppKit } {
     put(0, "Mac Studio · Hudson") &&
     put(1, "Rowan") &&
-    put(2, "Verify release · Waiting") &&
+    put(2, "Synthetic preview") &&
     put(3, "Verify release") &&
-    put(4, "You\nPlease verify the release.\n\nRowan\nThe version matches. I need to check the release notes next.\n\n1 of 2 checks complete\nCheck version  ·  Done\nRead CHANGELOG.md  ·  Waiting for approval") &&
+    put(4, "1 of 3 checks complete") &&
     put(5, "Read CHANGELOG.md once?") &&
-    put(6, "Rowan would receive the file contents in this session on Mac Studio · Hudson. No writes or release. This demo reads no files.") &&
-    put(7, "Review request…") &&
+    put(6, "Rowan requests one read of /workspace/oxi/CHANGELOG.md on Mac Studio · Hudson. The file contents would enter this conversation. No files would change. Denying blocks this read.") &&
+    put(7, "Details") &&
     put(8, "Message Rowan · Draft only") &&
     put(9, "Activity") &&
-    put(10, "Version checked\nWaiting for approval") &&
+    put(10, "Release checks") &&
     put(11, "Memory") &&
-    put(12, "No saved memories in this fixture.") &&
-    put(13, "Switch machine…") &&
-    put(14, "Mac mini · Unverified\nSwitching is unavailable in this fixture.") &&
+    put(12, "No memory data supplied.") &&
+    put(13, "Machines") &&
+    put(14, "Mac Studio · Hudson\nSynthetic identity only. Switching is unavailable.") &&
     put(15, "Commands") &&
     put(16, "⇧⌘P   Commands\n⌘.   Activity\n⌘T   New tab\n⌃⌘S   Sidebar") &&
     put(17, "New tab") &&
-    put(18, "New tab requested · Fixture only") &&
-    put(19, "Machines")
+    put(18, "New tab requested · Preview only") &&
+    put(19, "Machines") &&
+    put(21, "Deny") && put(22, "Allow once") &&
+    put(23, "No machine selected") &&
+    put(24, "Choose a verified machine to view its conversations.") &&
+    row(1, 1, 0, "Mac Studio · Hudson") &&
+    row(2, 2, 1, "Oxi 1.0") &&
+    row(3, 3, 2, "Verify release") &&
+    row(3, 4, 3, "Check tag · Done") &&
+    row(3, 5, 3, "Tests · Running") &&
+    row(3, 6, 3, "Notes · Waiting") &&
+    row(4, 7, 3, "Rowan\nThe release candidate is ready on Hudson. What should I check?") &&
+    row(4, 8, 3, "You\nCheck Oxi 1.0 against the release notes. Flag anything missing.") &&
+    row(4, 9, 3, "Rowan\nI’ll check the tag, run the tests and compare the changes with the notes.") &&
+    row(5, 10, 4, "Check tag    ·    v1.0.0 matches") &&
+    row(5, 11, 5, "Run tests    ·    Running, 38 of 46") &&
+    row(5, 12, 6, "Compare notes    ·    Waiting for approval") &&
+    row(4, 13, 3, "The tag matches. While the tests run, I need the changelog to check for missing entries.") &&
+    row(6, 14, 6, "Approval required") &&
+    row(7, 15, 3, "Tag matched\nTests running\nRead waiting for approval") &&
+    row(8, 16, 3, "No memory data supplied.")
 }
 
 fn run() -> u8 needs { AppKit } {
@@ -41,7 +67,6 @@ fn run() -> u8 needs { AppKit } {
         let event = AppKit.next()
         if event == 0 { return 0 }
         if event < 5 || event > 17 || event % 2 == 0 { return 2 }
-        // Fixed fixture pairs. The app owner supplies the real projection.
         if !put(20, if event == 5 { "Review only · No decision sent" } else { "Preview" }) { return 1 }
     }
 }
@@ -54,5 +79,13 @@ test "host accepts UTF-8 and refuses unknown slots" {
     provide { AppKit } {
         assert put(0, "Hudson · ✓")
         assert !put(99, "unknown")
+    }
+}
+
+test "invalid type, zero ID and orphan rejected" {
+    provide { AppKit } {
+        assert !row(9, 1, 0, "unsupported")
+        assert !row(1, 0, 0, "zero")
+        assert !row(2, 2, 999, "orphan")
     }
 }
