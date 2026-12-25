@@ -4,6 +4,8 @@
 @interface PreviewRow : NSObject
 @property NSUInteger kind;
 @property(copy) NSString *text;
+@property(copy) NSString *eventName;
+@property(copy) NSDictionary *payload, *snapshot;
 @property(strong) NSMutableArray<PreviewRow *> *children;
 @end
 @implementation PreviewRow

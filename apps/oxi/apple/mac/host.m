@@ -12,6 +12,7 @@
 #import "snapshot.h"
 static NSString *slot[29];
 #import "display.h"
+#import "live-controls.h"
 uint64_t oxi_put(uint64_t index, const uint8_t *bytes, uint64_t length) {
     if (![NSThread isMainThread] || index >= 29 || (!bytes && length)) return 0;
     @autoreleasepool {
@@ -57,7 +58,7 @@ static NSViewController *controller(NSView *v) {
     return vc;
 }
 
-@interface LookoutHost : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate, NSToolbarDelegate, NSWindowDelegate>
+@interface LookoutHost : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate, NSToolbarDelegate, NSWindowDelegate, NSTextViewDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSSplitViewController *split;
 @property(strong) NSSplitViewItem *inspector;
@@ -68,6 +69,12 @@ static NSViewController *controller(NSView *v) {
 @property(strong) NSResponder *previous;
 @property(strong) NSTextView *draft;
 @property(strong) NSButton *send;
+@property(strong) NSScrollView *transcript;
+@property(strong) NSView *input;
+@property NSInteger inspectorTag;
+@property(strong) NSButton *connect;
+@property(strong) NSStackView *center;
+- (void)emit:(OxiIntentButton *)button;
 @end
 
 @implementation LookoutHost
@@ -104,13 +111,53 @@ static NSViewController *controller(NSView *v) {
     return cell;
 }
 - (void)wake:(NSInteger)tag {
+    if (sessionView) {
+        if (!tag) { closed = YES; return; }
+        [self inspect:tag];
+        return;
+    }
     self.event = tag;
     [NSApp stop:nil];
     [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
         modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
 }
+- (void)inspect:(NSInteger)i {
+    self.inspectorTag = i;
+    self.heading.stringValue = slot[i];
+    self.detail.stringValue = slot[i+1];
+    for (PreviewRow *r in ordered) {
+        if ((i == 9 && r.kind == 7) || (i == 11 && r.kind == 8)) self.detail.stringValue = r.text;
+    }
+    self.status.stringValue = slot[20] ?: @"";
+    self.machine.hidden = i != 13;
+    self.connect.hidden = !sessionView || i != 13;
+    self.inspector.collapsed = NO;
+    if (i == 13) [self.window makeFirstResponder:self.machine];
+    NSAccessibilityPostNotification(self.heading,NSAccessibilityValueChangedNotification);
+}
+- (void)emit:(OxiIntentButton *)button {
+    if (queueEvent(button.source,button.verb,button.extras)) button.enabled = NO;
+}
+- (void)disconnect:(id)sender { queueEvent(sessionView,@"disconnect",@{}); }
+- (void)reconnect:(id)sender { queueEvent(sessionView,@"reconnect",@{}); }
+- (void)browse:(id)sender {
+    queueEvent(sessionView,@"browse",@{@"path":self.machine.stringValue});
+}
+- (void)sendText:(id)sender {
+    if (writing() && self.draft.string.length && !self.draft.hasMarkedText &&
+        queueEvent(sessionView,@"send",@{@"text":self.draft.string})) self.send.enabled = NO;
+}
+- (void)textDidChange:(NSNotification *)note {
+    if (note.object != self.draft || !writing() || self.draft.hasMarkedText) return;
+    self.send.enabled = self.draft.string.length > 0;
+    queueEvent(sessionView,@"draft",@{@"text":self.draft.string});
+}
 - (void)windowWillClose:(NSNotification *)note { [self wake:0]; }
 - (void)closeInspector:(id)sender {
+    if (sessionView && [sessionView[@"review"] length]) {
+        queueEvent(sessionView,@"back",@{@"request":sessionView[@"request"],@"option":sessionView[@"option"],@"review":sessionView[@"review"]});
+        return;
+    }
     self.inspector.collapsed = YES;
     [self.window makeFirstResponder:self.previous ?: self.outline];
     self.previous = nil;
@@ -128,8 +175,13 @@ static NSViewController *controller(NSView *v) {
 }
 - (void)toggle:(id)sender { [self.split toggleSidebar:sender]; }
 - (void)activateRow:(id)sender {
-    if (self.outline.selectedRow >= 0)
-        [self wake:[(PreviewRow *)[self.outline itemAtRow:self.outline.selectedRow] kind] == 1 ? 13 : 9];
+    if (self.outline.selectedRow < 0) return;
+    PreviewRow *item = [self.outline itemAtRow:self.outline.selectedRow];
+    if (sessionView && item.eventName) {
+        queueEvent(item.snapshot,item.eventName,item.payload);
+        return;
+    }
+    [self wake:item.kind == 1 ? 13 : 9];
 }
 - (NSButton *)button:(NSInteger)i {
     NSButton *b = [NSButton buttonWithTitle:slot[i] target:self action:@selector(intent:)];
@@ -185,6 +237,10 @@ static NSViewController *controller(NSView *v) {
     close.keyEquivalentModifierMask = 0;
     close.target = self;
     [view addItemWithTitle:@"Close Window" action:@selector(performClose:) keyEquivalent:@"w"];
+    if (sessionView) {
+        NSMenuItem *send = [view addItemWithTitle:@"Send" action:@selector(sendText:) keyEquivalent:@"\r"];
+        send.target = self;
+    }
     NSApp.mainMenu = bar;
 }
 - (void)saveSnapshot {
@@ -199,63 +255,7 @@ static NSViewController *controller(NSView *v) {
     printf("%ld\n",(long)self.window.windowNumber);
     fflush(stdout);
 }
-- (void)open {
-    [NSApplication sharedApplication];
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-    [self menus];
-    BOOL empty = option(@"--empty") || (receivedDisplay && ordered.count <= 3 && ![displayV1[@"exists"] boolValue]);
-    if (option(@"--dark")) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    if (option(@"--light")) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
-    self.split = [NSSplitViewController new];
-    self.split.splitView.vertical = YES;
-    self.split.splitView.dividerStyle = NSSplitViewDividerStyleThin;
-
-    NSOutlineView *tree = [NSOutlineView new];
-    self.outline = tree;
-    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"machine"];
-    col.resizingMask = NSTableColumnAutoresizingMask;
-    [tree addTableColumn:col];
-    tree.outlineTableColumn = col;
-    tree.headerView = nil;
-    tree.style = NSTableViewStyleSourceList;
-    tree.rowHeight = MAX(28,ceil([NSFont preferredFontForTextStyle:NSFontTextStyleCallout options:@{}].pointSize)+12);
-    tree.indentationPerLevel = 11;
-    tree.backgroundColor = NSColor.clearColor;
-    tree.dataSource = self;
-    tree.delegate = self;
-    tree.target = self;
-    tree.doubleAction = @selector(activateRow:);
-    [tree setAccessibilityLabel:slot[19]];
-    NSScrollView *list = [NSScrollView new];
-    list.drawsBackground = NO;
-    list.hasVerticalScroller = YES;
-    list.documentView = tree;
-    NSButton *plus = [self button:17];
-    plus.image = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:slot[17]];
-    plus.imagePosition = NSImageOnly;
-    plus.bordered = NO;
-    plus.toolTip = slot[17];
-    NSStackView *head = [NSStackView stackViewWithViews:@[label(slot[19],NSFontTextStyleSubheadline),[NSView new],plus]];
-    NSButton *browse = [self button:13];
-    browse.title = slot[25];
-    [browse setAccessibilityLabel:slot[25]];
-    NSStackView *brand = [NSStackView stackViewWithViews:@[markView(24),label(@"Oxi",NSFontTextStyleHeadline)]];
-    LookoutArt *rail = [[LookoutArt alloc] initWithFrame:NSMakeRect(0,0,208,122)];
-    NSMutableArray *railViews = [NSMutableArray arrayWithObjects:brand,head,list,nil];
-    if (rail && !empty) {
-        [railViews addObject:rail];
-        [rail.heightAnchor constraintEqualToAnchor:rail.widthAnchor multiplier:61.0/104.0].active = YES;
-        rail.played = YES;
-    }
-    [railViews addObject:browse];
-    NSStackView *side = column(railViews,12);
-    NSSplitViewItem *sidebar = [NSSplitViewItem sidebarWithViewController:controller(side)];
-    sidebar.minimumThickness = 228;
-    sidebar.maximumThickness = 280;
-    sidebar.preferredThicknessFraction = 0.19;
-    sidebar.canCollapse = YES;
-    [self.split addSplitViewItem:sidebar];
-
+- (NSScrollView *)conversation {
     NSMutableArray *stream = [NSMutableArray new];
     BOOL tools = NO;
     for (PreviewRow *r in ordered) {
@@ -327,6 +327,29 @@ static NSViewController *controller(NSView *v) {
             [stream addObject:insetRow(request)];
         }
     }
+    if (sessionView) {
+        for (NSDictionary *action in displayV1[@"actions"]) {
+            NSString *request = field(action,@"request"), *choice = field(action,@"option");
+            if (!request.length || !choice.length || !field(action,@"label").length) continue;
+            BOOL reviewing = [sessionView[@"review"] length] != 0;
+            if (reviewing && (![request isEqual:sessionView[@"request"]] || ![choice isEqual:sessionView[@"option"]])) continue;
+            NSMutableArray *parts = [NSMutableArray arrayWithObjects:label(slot[14],NSFontTextStyleHeadline),
+                label(field(action,@"details"),NSFontTextStyleBody),label(field(action,@"consequence"),NSFontTextStyleBody),nil];
+            NSDictionary *extra = @{@"request":request,@"option":choice};
+            if (reviewing) {
+                extra = @{@"request":request,@"option":choice,@"review":sessionView[@"review"]};
+                [parts addObject:eventButton(self,@"Back",@"back",extra)];
+            }
+            NSString *title = [NSString stringWithFormat:@"%@ %@",reviewing ? @"Confirm" : @"Review",action[@"label"]];
+            NSButton *pick = eventButton(self,title,reviewing ? @"confirm" : @"choose",extra);
+            pick.enabled = writing();
+            [parts addObject:pick];
+            [stream addObject:insetRow(column(parts,12))];
+        }
+        for (NSString *key in @[@"error",@"result",@"unknown",@"inflight"]) {
+            if ([displayV1[key] length]) [stream addObject:label(joined(@[key,displayV1[key]]),NSFontTextStyleBody)];
+        }
+    }
     NSStackView *thread = column(stream,20);
     thread.spacing = 9;
     NSScrollView *scroll = [NSScrollView new];
@@ -349,13 +372,79 @@ static NSViewController *controller(NSView *v) {
     NSLayoutConstraint *fill = [thread.widthAnchor constraintEqualToConstant:752];
     fill.priority = 749;
     fill.active = YES;
+    return scroll;
+}
+- (void)open {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    [self menus];
+    BOOL empty = option(@"--empty") || (receivedDisplay && ordered.count <= 3 && ![displayV1[@"exists"] boolValue]);
+    if (option(@"--dark")) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    if (option(@"--light")) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    self.split = [NSSplitViewController new];
+    self.split.splitView.vertical = YES;
+    self.split.splitView.dividerStyle = NSSplitViewDividerStyleThin;
+
+    NSOutlineView *tree = [NSOutlineView new];
+    self.outline = tree;
+    NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"machine"];
+    col.resizingMask = NSTableColumnAutoresizingMask;
+    [tree addTableColumn:col];
+    tree.outlineTableColumn = col;
+    tree.headerView = nil;
+    tree.style = NSTableViewStyleSourceList;
+    tree.rowHeight = MAX(28,ceil([NSFont preferredFontForTextStyle:NSFontTextStyleCallout options:@{}].pointSize)+12);
+    tree.indentationPerLevel = 11;
+    tree.backgroundColor = NSColor.clearColor;
+    tree.dataSource = self;
+    tree.delegate = self;
+    tree.target = self;
+    tree.doubleAction = @selector(activateRow:);
+    [tree setAccessibilityLabel:slot[19]];
+    NSScrollView *list = [NSScrollView new];
+    list.drawsBackground = NO;
+    list.hasVerticalScroller = YES;
+    list.documentView = tree;
+    NSButton *plus = [self button:17];
+    plus.image = [NSImage imageWithSystemSymbolName:@"plus" accessibilityDescription:slot[17]];
+    plus.imagePosition = NSImageOnly;
+    plus.bordered = NO;
+    plus.toolTip = slot[17];
+    NSStackView *head = [NSStackView stackViewWithViews:@[label(slot[19],NSFontTextStyleSubheadline),[NSView new],plus]];
+    NSButton *browse = [self button:13];
+    browse.title = slot[25];
+    [browse setAccessibilityLabel:slot[25]];
+    NSStackView *brand = [NSStackView stackViewWithViews:@[markView(24),label(@"Oxi",NSFontTextStyleHeadline)]];
+    LookoutArt *rail = [[LookoutArt alloc] initWithFrame:NSMakeRect(0,0,208,122)];
+    NSMutableArray *railViews = [NSMutableArray arrayWithObjects:brand,head,list,nil];
+    if (rail && !empty) {
+        [railViews addObject:rail];
+        [rail.heightAnchor constraintEqualToAnchor:rail.widthAnchor multiplier:61.0/104.0].active = YES;
+        rail.played = YES;
+    }
+    [railViews addObject:browse];
+    NSStackView *side = column(railViews,12);
+    NSSplitViewItem *sidebar = [NSSplitViewItem sidebarWithViewController:controller(side)];
+    sidebar.minimumThickness = 228;
+    sidebar.maximumThickness = 280;
+    sidebar.preferredThicknessFraction = 0.19;
+    sidebar.canCollapse = YES;
+    [self.split addSplitViewItem:sidebar];
+
+    NSScrollView *scroll = [self conversation];
+    self.transcript = scroll;
+    NSView *doc = scroll.documentView;
     self.draft = [[NSTextView alloc] initWithFrame:NSMakeRect(0,0,300,48)];
-    self.draft.editable = !receivedDisplay;
+    self.draft.editable = !receivedDisplay || writing();
+    self.draft.delegate = self;
     self.send = [NSButton buttonWithTitle:@"Send" target:nil action:NULL];
     self.send.enabled = NO;
+    if (sessionView) { self.send.target = self; self.send.action = @selector(sendText:); }
     NSView *input = composer(self.draft,self.send,slot[8]);
     NSStackView *center = column(@[scroll,input],12);
-    if (empty) {
+    self.input = input;
+    self.center = center;
+    if (empty && !sessionView) {
         LookoutArt *art = [[LookoutArt alloc] initWithFrame:NSMakeRect(0,0,416,244)];
         NSButton *discover = [self button:13];
         discover.title = slot[25];
@@ -405,7 +494,18 @@ static NSViewController *controller(NSView *v) {
     self.machine.placeholderString = slot[26];
     [self.machine setAccessibilityLabel:slot[26]];
     NSButton *close = [NSButton buttonWithTitle:@"Close Inspector" target:self action:@selector(closeInspector:)];
-    NSStackView *info = column(@[self.heading,self.machine,self.detail,self.status,[NSView new],close],16);
+    self.connect = [NSButton buttonWithTitle:@"Browse" target:self action:@selector(browse:)];
+    self.connect.enabled = sessionView != nil;
+
+    NSMutableArray *infoItems = [NSMutableArray arrayWithObjects:self.heading,self.machine,self.connect,self.detail,self.status,nil];
+    if (sessionView) {
+        [infoItems addObject:[NSButton buttonWithTitle:@"Disconnect" target:self action:@selector(disconnect:)]];
+        [infoItems addObject:[NSButton buttonWithTitle:@"Reconnect" target:self action:@selector(reconnect:)]];
+    }
+    [infoItems addObject:[NSView new]];
+    [infoItems addObject:close];
+    NSStackView *info = column(infoItems,16);
+    self.connect.hidden = YES;
     self.machine.hidden = YES;
     self.inspector = [NSSplitViewItem inspectorWithViewController:controller(info)];
     self.inspector.minimumThickness = 230;
@@ -436,7 +536,7 @@ static NSViewController *controller(NSView *v) {
     [tree expandItem:nil expandChildren:YES];
     NSInteger selected = receivedDisplay ? 1 : 2;
     if (tree.numberOfRows > selected) [tree selectRowIndexes:[NSIndexSet indexSetWithIndex:selected] byExtendingSelection:NO];
-    if (empty) sidebar.collapsed = YES;
+    if (empty && !sessionView) sidebar.collapsed = YES;
     [w center];
     [w makeKeyAndOrderFront:nil];
     if (!empty && !receivedDisplay) {
@@ -445,7 +545,9 @@ static NSViewController *controller(NSView *v) {
     }
     if (!empty) [self.split.splitView setPosition:MAX(236,NSWidth(w.frame)*0.19) ofDividerAtIndex:0];
     if (!empty) [w makeFirstResponder:tree];
+    if (sessionView && ![displayV1[@"exists"] boolValue]) [self inspect:13];
     [NSApp activateIgnoringOtherApps:YES];
+    if (sessionView) return;
     if (option(@"--snapshot-dir")) {
         [self performSelector:@selector(saveSnapshot) withObject:nil afterDelay:0.8];
     } else if (option(@"--capture")) {
@@ -469,19 +571,12 @@ uint64_t oxi_next(void) {
         } else {
             NSInteger i = host.event;
             if (i < 5 || i > 17 || !(i & 1) || !slot[20]) return UINT64_MAX;
-            host.heading.stringValue = slot[i];
-            host.detail.stringValue = slot[i+1];
-            for (PreviewRow *r in ordered) {
-                if ((i==9 && r.kind==7) || (i==11 && r.kind==8)) host.detail.stringValue = r.text;
-            }
-            host.status.stringValue = slot[20];
-            host.machine.hidden = i != 13;
-            host.inspector.collapsed = NO;
-            if (i == 13) [host.window makeFirstResponder:host.machine];
-            NSAccessibilityPostNotification(host.heading,NSAccessibilityValueChangedNotification);
+            [host inspect:i];
         }
         host.event = 0;
         [NSApp run];
         return host.event;
     }
 }
+
+#import "live.h"

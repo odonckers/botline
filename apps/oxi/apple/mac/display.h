@@ -1,5 +1,6 @@
 // Read-only, one-window ABI. Parse synchronously and retain only immutable Foundation values.
 // No option, route or credentials are inferred from a pending request or server greeting.
+static NSDictionary *sessionView;
 static NSDictionary *displayV1;
 static BOOL receivedDisplay;
 static BOOL validDisplay(id d) {
@@ -80,7 +81,14 @@ static void mountDisplay(void) {
     }
     for (NSDictionary *t in d[@"threads"]) {
         if (![field(t,@"id") isEqual:d[@"thread"]])
-            appendView(2,machine,joined(@[field(t,@"title"),field(t,@"status")]));
+        {
+            PreviewRow *row = appendView(2,machine,joined(@[field(t,@"title"),field(t,@"status")]));
+            if (!field(t,@"task").length && !field(t,@"bot").length) {
+                row.eventName = @"reopen";
+                row.snapshot = sessionView;
+                row.payload = @{@"thread":field(t,@"id")};
+            }
+        }
     }
     for (NSString *key in @[@"items",@"streaming"]) {
         for (NSDictionary *item in d[key]) {
