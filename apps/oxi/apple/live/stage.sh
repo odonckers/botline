@@ -29,7 +29,7 @@ if [ "$1" != mac ]; then
     cp live.h fixture.c live_tests.blood "$stage/"
 fi
 if [ "$1" != fixture ]; then
-    host=09d1a5e00a98ac7375ffe75bb7d31f626d495285
+    host=56954a3880e2371d133ccea3118c256b3ece9cb3
     if [ "$1" = mac-fixture ] || [ -z "${OXI_MAC:-}" ]; then require_commit "$host"; fi
     adapter=mac
     symbols='"oxi_mac_receive", "oxi_mac_take"'
@@ -40,7 +40,7 @@ if [ "$1" != fixture ]; then
         if [ -n "${OXI_MAC:-}" ]; then
             cp "$OXI_MAC"/*.h "$OXI_MAC/host.m" "$stage/"
         else
-            for file in $(git ls-tree --name-only "$host:apps/oxi/apple/mac"); do
+            for file in $(git ls-tree --full-tree --name-only "$host:apps/oxi/apple/mac"); do
                 case "$file" in
                     *.h|host.m) git show "$host:apps/oxi/apple/mac/$file" > "$stage/$file" ;;
                 esac

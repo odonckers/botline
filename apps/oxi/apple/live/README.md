@@ -20,7 +20,7 @@ in the Mac build. The live transport requires a same-UID local botlib session.
 ## Main-thread ABI
 
 The portable host implements [live.h](live.h). The Mac stage uses host
-`09d1a5e0` from Git or `OXI_MAC` pointing to a compatible source directory.
+`56954a38` from Git or `OXI_MAC` pointing to a compatible source directory.
 Its Blood adapter calls `oxi_mac_receive` with NUL-terminated JSON and
 `oxi_mac_take` with a 65536-byte buffer. The mac-fixture test compiles against
 that host’s actual header. Both hosts copy synchronously.
@@ -46,3 +46,15 @@ retarget queued events to a newer snapshot.
 Only show controls for projected actions. Keep their details and consequence
 visible through explicit confirmation. Unscoped decisions remain read-only.
 An uncertain reply blocks switching and writes. No automatic retry.
+
+## Native preview package
+
+On Apple silicon with Xcode and Blood 0.0.22 run `./package-mac.sh`.
+The final line names the ad hoc signed app. Its identifier is
+`sh.botd.oxi.nativepreview`. Debug attachment is disabled. No profile is needed.
+The pinned #14 host loads the six #10 assets from the bundle. Set `OXI_ART`
+at build time to use a local copy matching the pinned checksums.
+
+Launch the printed app directly. In Machines enter a private local socket path
+and select Browse. Choose a session, type a draft, switch machines and reopen
+the original session to verify restoration. No fixture starts with the app.
