@@ -5,3 +5,107 @@ test "local window sends only a confirmed denial then loses authority on revocat
         let _ = exercise("revoked")?
     }
 }
+
+fn round_trip(changed: bool, switch_host: bool) needs { std.sys.Net, std.sys.Unix, std.sys.Stdio, std.sys.Env, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random } fails { std.sys.IoError } {
+    let dir = if std.os.target() is .MacOs {
+        std.r#test.TempDir.new_in("/private/tmp", "oxi")?
+    } else { std.r#test.TempDir.with_prefix("oxi")? }
+    defer dir.close_quiet()
+    let path = std.path.join(dir.path(), "s")
+    let listener = std.sys.Unix.listen(path, 1)?
+    defer dispose(move listener)
+    let other = std.path.join(dir.path(), "b")
+    let second = std.sys.Unix.listen(other, 1)?
+    defer dispose(move second)
+    let link = new_link()
+    defer shutdown(move link)
+    let id = "00000000-0000-7000-8000-000000000001"
+    let log = "00000000-0000-7000-8000-000000000002"
+    let s = State { path: path.clone(), target: id.clone(), bot: false }
+    let _ = on(link, mut s, .Connect, ui.Cmds.new<Msg>())
+    let old = s.selection
+    let prior: Option<Review> = .None
+    for step in 0..3 {
+        assert s.online
+        let server = if switch_host && step == 1 { std.sys.Unix.accept(second)? } else { std.sys.Unix.accept(listener)? }
+        defer dispose(move server)
+        assert receive(server, 1)?[0].kind == "hello"
+        let replaced = changed && step == (if switch_host { 2 } else { 1 })
+        let identity = if replaced { id } else { log }
+        let hello = botlib.frame(r#"{"type":"hello","protocol":1,"server":"Hudson","role":"operator","log_id":"LOG","heartbeat_ms":10000}"#.replace("LOG", identity))
+        std.sys.Net.send(server, hello.view_of())?
+        tick(link, mut s)
+        if replaced {
+            assert !s.online && s.client.error == "identity_changed"
+            return
+        }
+        let inventory = !switch_host && step == 1
+        let _ = receive(server, if inventory { 1 } else { 2 })?
+        let shell = r#"{"type":"snapshot","subscription":1,"sequence":7,"body":{"kind":"shell","threads":[{"id":"ID","project":"LOG","archived":false}]}}"#
+        let snapshot = botlib.frame(if inventory {
+            shell.replace("ID", id).replace("LOG", log)
+        } else {
+            sample().replace(r#""title""#, r#""project":"LOG","title""#).replace("LOG", log).replace("\"t\"", "\"${id}\"")
+        })
+        std.sys.Net.send(server, snapshot.view_of())?
+        tick(link, mut s)
+        assert s.client.live
+        if step == 0 {
+            let _ = on(link, mut s, .Draft(old, s.client.epoch, "Verify release"), ui.Cmds.new<Msg>())
+            let review = offered(s.route, old, s.client, s.client.pending[0], s.client.pending[0].options[0])
+            prior = .Some(review.clone())
+            let _ = on(link, mut s, .Choose(move review), ui.Cmds.new<Msg>())
+            assert s.review is .Some(_)
+            if !switch_host { let _ = on(link, mut s, .Inventory, ui.Cmds.new<Msg>()) }
+        } else if step == 1 && switch_host {
+            assert draft(s).is_empty()
+            let _ = on(link, mut s, .Draft(s.selection, s.client.epoch, "Other"), ui.Cmds.new<Msg>())
+        } else if step == 1 {
+            let _ = on(link, mut s, .Reopen(s.selection, s.client.epoch, id.clone()), ui.Cmds.new<Msg>())
+        } else {
+            assert writable(s.client) && s.selection != old
+            let _ = on(link, mut s, .Draft(old, s.client.epoch, "late"), ui.Cmds.new<Msg>())
+            assert draft(s) == "Verify release"
+            assert s.review is .None
+            if prior.take() is .Some(review) {
+                let _ = on(link, mut s, .Choose(review.clone()), ui.Cmds.new<Msg>())
+                let _ = on(link, mut s, .Confirm(move review), ui.Cmds.new<Msg>())
+            }
+            let _ = on(link, mut s, .Send(old, s.client.epoch), ui.Cmds.new<Msg>())
+            let _ = on(link, mut s, .Send(s.selection, s.client.epoch - 1), ui.Cmds.new<Msg>())
+            assert s.review is .None && s.client.inflight.is_empty()
+            assert std.os.term_poll(server.borrow().raw_fd(), std.os.POLLIN, 0) == 0
+            let _ = on(link, mut s, .Send(s.selection, s.client.epoch), ui.Cmds.new<Msg>())
+            let sent = receive(server, 1)?
+            let body = botlib.field(sent[0].value, "body")
+            let command = botlib.field(body, "command")
+            assert botlib.text(body, "thread") == id
+            assert botlib.text(botlib.field(command, "message"), "text") == "Verify release"
+            if switch_host {
+                assert s.drafts.len() == 1 && s.drafts[0].text == "Other"
+            } else { assert s.drafts.is_empty() }
+        }
+        if switch_host && step < 2 {
+            let _ = on(link, mut s, .Disconnect, ui.Cmds.new<Msg>())
+            let next = if step == 0 { other.clone() } else { path.clone() }
+            let _ = on(link, mut s, .Path(move next), ui.Cmds.new<Msg>())
+            let _ = on(link, mut s, .Connect, ui.Cmds.new<Msg>())
+        }
+    }
+}
+
+test "Sessions restores the exact thread draft" {
+    provide { std.sys.Host, std.os.Libc } { round_trip(false, false)? }
+}
+
+test "Sessions rejects a replacement daemon on the same socket" {
+    provide { std.sys.Host, std.os.Libc } { round_trip(true, false)? }
+}
+
+test "identical host and thread names on different sockets keep separate drafts" {
+    provide { std.sys.Host, std.os.Libc } { round_trip(false, true)? }
+}
+
+test "a changed log is denied after visiting another machine" {
+    provide { std.sys.Host, std.os.Libc } { round_trip(true, true)? }
+}

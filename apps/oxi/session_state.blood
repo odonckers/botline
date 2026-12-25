@@ -1,0 +1,51 @@
+namespace oxi
+
+// Only derive a scope from the live local session. Display names and the
+// editable connection form are never lookup keys.
+@derive(Eq) struct Scope {
+    route: str,
+    server: str,
+    log: str,
+    role: str,
+    thread: str,
+}
+
+fn session_scope(route: str, c: botlib.client.Client) -> Scope {
+    Scope { route: route.clone(), server: c.host.server.clone(), log: c.host.log_id.clone(),
+        role: c.host.role.clone(), thread: c.thread.clone() }
+}
+
+struct Draft {
+    owner: Scope,
+    text: str,
+}
+
+fn draft(s: State) -> str {
+    if !s.online || !writable(s.client) { return "" }
+    let owner = session_scope(s.route, s.client)
+    for d in s.drafts {
+        if d.owner == owner { return d.text.clone() }
+    }
+    ""
+}
+
+fn edit(mut s: State, selection: u64, epoch: u64, move value: str) {
+    if !s.online || selection != s.selection || epoch != s.client.epoch || !writable(s.client) { return }
+    let owner = session_scope(s.route, s.client)
+    s.drafts.retain { d => d.owner != owner }
+    if !value.is_empty() { s.drafts.push(Draft { owner: move owner, text: move value }) }
+}
+
+// The catalog already resolved this name. Require the same bot and standing
+// thread on the new management subscription before attaching.
+fn catalog_bot(c: botlib.client.Client, name: str) -> Option<botlib.client.Client> {
+    for bot in c.bots {
+        if bot.name == name && !bot.standing_thread.is_empty() {
+            return .Some(botlib.client.pinned(botlib.client.Target {
+                route: c.route.clone(), name: name.clone(), server: c.host.server.clone(),
+                log_id: c.host.log_id.clone(), bot: bot.id.clone(), thread: bot.standing_thread.clone(),
+            }))
+        }
+    }
+    .None
+}

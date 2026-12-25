@@ -1,16 +1,35 @@
 namespace oxi
 
-// ui.run borrows its callback environment. Keep sole ownership of the linear
-// session here and lend its client to the view between I/O operations.
-fn new_link() -> Mutex<botlib.local.Session> {
-    Mutex.new(botlib.local.session("", botlib.client.open("")))
+// Slot zero owns the selected link. Disconnected sessions retain botlib's
+// verified identity so a return to the same path cannot silently rebind.
+linear struct Route {
+    path: str,
+    session: botlib.local.Session,
 }
 
-fn shutdown(move link: Mutex<botlib.local.Session>) needs { std.os.Libc } {
-    botlib.local.Session.close(link.into_inner())
+fn new_link() -> Mutex<Vec<Route>> {
+    Mutex.new(Vec.new<Route>())
 }
 
-fn connect(link: Mutex<botlib.local.Session>, mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.os.Libc } {
+fn shutdown(move link: Mutex<Vec<Route>>) needs { std.os.Libc } {
+    Vec.drain_with<Route>(link.into_inner()) { move entry =>
+        let Route { session, .. } = move entry
+        session.close()
+    }
+}
+
+fn select_route(mut routes: Vec<Route>, path: str) {
+    for i in 0..routes.len() {
+        if routes[i].path == path {
+            routes.swap(0, i)
+            return
+        }
+    }
+    routes.push(Route { path: path.clone(), session: botlib.local.session(path, botlib.client.open("")) })
+    routes.swap(0, routes.len() - 1)
+}
+
+fn connect(link: Mutex<Vec<Route>>, mut s: State, mut cmds: ui.Cmds<Msg>) needs { std.os.Libc } {
     if s.online { return }
     if !s.catalog && s.target.trim().is_empty() {
         s.status = "Enter a bot name or thread ID"
@@ -18,20 +37,26 @@ fn connect(link: Mutex<botlib.local.Session>, mut s: State, mut cmds: ui.Cmds<Ms
     }
     if s.changed {
         if !s.client.unknown.is_empty() { return }
-        s.draft = ""
+        if s.route != s.path {
+            s.route = s.path.clone()
+            s.project = ""
+            s.profile = ""
+            s.model = ""
+            s.title = ""
+        }
         s.details = false
         s.review = .None
         s.client = if s.catalog { botlib.client.inventory(s.path) }
             else if s.bot { botlib.client.resolve(s.path, s.target) }
             else { botlib.client.open(s.target) }
-        reset_session(link, s.path)
         s.changed = false
     }
     s.selection += 1
-    s.online = link.with { mut session =>
-        std.mem.swap(mut session.client, mut s.client)
-        let connected = session.connect()
-        std.mem.swap(mut session.client, mut s.client)
+    s.online = link.with { mut routes =>
+        select_route(mut routes, s.route)
+        std.mem.swap(mut routes[0].session.client, mut s.client)
+        let connected = routes[0].session.connect()
+        std.mem.swap(mut routes[0].session.client, mut s.client)
         connected
     }
     if s.online {
@@ -41,18 +66,12 @@ fn connect(link: Mutex<botlib.local.Session>, mut s: State, mut cmds: ui.Cmds<Ms
     } else { s.status = "Cannot verify local socket" }
 }
 
-fn reset_session(link: Mutex<botlib.local.Session>, path: str) needs { std.os.Libc } {
-    link.with { mut session =>
-        let old = std.mem.replace(mut session, botlib.local.session(path, botlib.client.open("")))
-        old.close()
-    }
-}
-
-fn disconnect(link: Mutex<botlib.local.Session>, mut s: State, why: str) needs { std.os.Libc } {
-    link.with { mut session =>
-        std.mem.swap(mut session.client, mut s.client)
-        session.disconnect()
-        std.mem.swap(mut session.client, mut s.client)
+fn disconnect(link: Mutex<Vec<Route>>, mut s: State, why: str) needs { std.os.Libc } {
+    if !s.online { return }
+    link.with { mut routes =>
+        std.mem.swap(mut routes[0].session.client, mut s.client)
+        routes[0].session.disconnect()
+        std.mem.swap(mut routes[0].session.client, mut s.client)
     }
     s.online = false
     s.selection += 1
@@ -60,23 +79,24 @@ fn disconnect(link: Mutex<botlib.local.Session>, mut s: State, why: str) needs {
     s.status = why.clone()
 }
 
-fn transmit(link: Mutex<botlib.local.Session>, mut s: State, data: std.bytes.Bytes) needs { std.os.Libc } {
+fn transmit(link: Mutex<Vec<Route>>, mut s: State, data: std.bytes.Bytes) needs { std.os.Libc } {
     if data.is_empty() { return }
-    let ok = link.with { mut session =>
-        std.mem.swap(mut session.client, mut s.client)
-        let sent = session.write(data.view_of(), 50)
-        std.mem.swap(mut session.client, mut s.client)
+    if s.review is .Some(active) && active.epoch != s.client.epoch { s.review = .None }
+    let ok = link.with { mut routes =>
+        std.mem.swap(mut routes[0].session.client, mut s.client)
+        let sent = routes[0].session.write(data.view_of(), 50)
+        std.mem.swap(mut routes[0].session.client, mut s.client)
         sent
     }
     if !ok { disconnect(link, mut s, "Write failed") }
 }
 
-fn tick(link: Mutex<botlib.local.Session>, mut s: State) needs { std.os.Libc } {
+fn tick(link: Mutex<Vec<Route>>, mut s: State) needs { std.os.Libc } {
     let epoch = s.client.epoch
-    let result = link.with { mut session =>
-        std.mem.swap(mut session.client, mut s.client)
-        let progress = session.poll(0)
-        std.mem.swap(mut session.client, mut s.client)
+    let result = link.with { mut routes =>
+        std.mem.swap(mut routes[0].session.client, mut s.client)
+        let progress = routes[0].session.poll(0)
+        std.mem.swap(mut routes[0].session.client, mut s.client)
         progress
     }
     if result is .Closed {

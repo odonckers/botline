@@ -3,11 +3,51 @@ namespace oxi
 @derive(Eq) struct Review {
     selection: u64,
     epoch: u64,
+    owner: Scope,
     request: str,
+    turn: str,
+    agent: bool,
+    details: str,
     option: str,
+    label: str,
 }
 
-fn confirm(mut c: botlib.client.Client, selection: u64, review: Review, command: str) -> std.bytes.Bytes {
-    if selection != review.selection { return std.bytes.Bytes.new() }
+fn offered(route: str, selection: u64, c: botlib.client.Client, p: botlib.client.Pending, choice: botlib.client.Choice) -> Review {
+    Review { selection, epoch: c.epoch, owner: session_scope(route, c), request: p.id.clone(),
+        turn: p.turn.clone(), agent: p.agent, details: p.details.clone(),
+        option: choice.id.clone(), label: choice.label.clone() }
+}
+
+// Agent decisions belong to the thread. Harness approvals belong to a running turn.
+// The details are botlib's encoded request, including the summary and all choices.
+fn current_review(route: str, selection: u64, c: botlib.client.Client, review: Review) -> bool {
+    if !writable(c) || selection != review.selection || c.epoch != review.epoch
+        || review.owner != session_scope(route, c) || review.request.is_empty()
+        || review.option.is_empty() || review.label.trim().is_empty() { return false }
+    if !review.agent {
+        let running = false
+        for turn in c.turns {
+            if turn.id == review.turn && turn.phase == "running" && !turn.interrupted { running = true }
+        }
+        if !running { return false }
+    }
+    let found = false
+    for p in c.pending {
+        if p.id == review.request {
+            if found || p.agent != review.agent || p.turn != review.turn || p.details != review.details { return false }
+            for choice in p.options {
+                if choice.id == review.option {
+                    if found || choice.label != review.label { return false }
+                    found = true
+                }
+            }
+            if !found { return false }
+        }
+    }
+    found
+}
+
+fn confirm(mut c: botlib.client.Client, route: str, selection: u64, review: Review, command: str) -> std.bytes.Bytes {
+    if !current_review(route, selection, c, review) { return std.bytes.Bytes.new() }
     c.answer(review.epoch, command, review.request, review.option)
 }

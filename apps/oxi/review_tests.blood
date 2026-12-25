@@ -5,23 +5,25 @@ fn deliver(mut c: botlib.client.Client, json: str) -> std.bytes.Bytes {
     c.feed(data.view_of())
 }
 
-fn connected() -> botlib.client.Client {
+fn connected() -> botlib.client.Client { fixture("log", sample()) }
+
+fn fixture(log: str, snapshot: str) -> botlib.client.Client {
     let c = botlib.client.open("t")
     assert !c.start().is_empty()
-    assert !deliver(mut c, r#"{"type":"hello","protocol":1,"server":"test","role":"operator","log_id":"log","heartbeat_ms":1000}"#).is_empty()
-    assert deliver(mut c, sample()).is_empty()
+    assert !deliver(mut c, r#"{"type":"hello","protocol":1,"server":"test","role":"operator","log_id":"log","heartbeat_ms":1000}"#.replace(r#""log""#, std.json.encode(log))).is_empty()
+    assert deliver(mut c, snapshot).is_empty()
     assert c.live && c.pending.len() == 1
     move c
 }
 
 test "a previous selection cannot approve on another link with the same epoch" {
     let first = connected()
-    let review = Review { selection: 1, epoch: first.epoch, request: "r", option: "allow_once" }
+    let review = offered("socket", 1, first, first.pending[0], first.pending[0].options[0])
     let next = connected()
     assert next.epoch == first.epoch
-    assert confirm(mut next, 2, review, "wrong").is_empty()
-    assert !confirm(mut first, 1, review, "one").is_empty()
-    assert confirm(mut first, 1, review, "duplicate").is_empty()
+    assert confirm(mut next, "socket", 2, review, "wrong").is_empty()
+    assert !confirm(mut first, "socket", 1, review, "one").is_empty()
+    assert confirm(mut first, "socket", 1, review, "duplicate").is_empty()
 }
 
 test "live history projects partial text and drops it on disconnect" {
@@ -34,8 +36,8 @@ test "live history projects partial text and drops it on disconnect" {
 
 test "denial goes to botd once and a lost reply blocks later actions" {
     let c = connected()
-    let denial = Review { selection: 8, epoch: c.epoch, request: "r", option: "deny" }
-    let bytes = confirm(mut c, 8, denial, "a")
+    let denial = offered("socket", 8, c, c.pending[0], c.pending[0].options[1])
+    let bytes = confirm(mut c, "socket", 8, denial, "a")
     let reader = botlib.Reader.new()
     let frames = reader.read(bytes.view_of())
     assert frames.len() == 1
@@ -59,4 +61,68 @@ test "render the host form and live review at narrow and wide sizes" {
         let _ = w.step_with(s, mut shell, ui.OutlineText {}, draw)
         s = State {}
     }
+}
+
+test "matching request and epoch cannot authorize a different log or payload" {
+    let first = connected()
+    let review = offered("socket", 1, first, first.pending[0], first.pending[0].options[0])
+    let other = fixture("another", sample())
+    let changed = fixture("log", sample().replace("Read CHANGELOG.md", "Delete file"))
+    assert other.epoch == first.epoch && changed.epoch == first.epoch
+    assert confirm(mut other, "socket", 1, review, "other").is_empty()
+    assert confirm(mut changed, "socket", 1, review, "changed").is_empty()
+}
+
+test "a thread decision has no turn and sends answer_decision" {
+    let c = fixture("log", r#"{"type":"snapshot","subscription":1,"sequence":3,"body":{"kind":"thread","stream":{"id":"t","version":2,"thread":{"id":"t","turns":[],"items":[],"requests":[],"decisions":[{"id":"d","state":"open","question":"Where?","options":["Hudson","East"]}]}}}}"#)
+    let review = offered("socket", 1, c, c.pending[0], c.pending[0].options[0])
+    assert review.agent && review.turn.is_empty()
+    let bytes = confirm(mut c, "socket", 1, review, "answer")
+    let reader = botlib.Reader.new()
+    let frames = reader.read(bytes.view_of())
+    assert frames.len() == 1
+    let command = botlib.field(botlib.field(frames[0].value, "body"), "command")
+    assert botlib.text(command, "type") == "answer_decision"
+    assert botlib.text(command, "decision") == "d"
+}
+
+test "a stopped turn and another route cannot act on a pending approval" {
+    let c = connected()
+    let review = offered("socket", 1, c, c.pending[0], c.pending[0].options[0])
+    let stopped = fixture("log", sample().replace("running", "settled"))
+    assert confirm(mut stopped, "socket", 1, review, "late").is_empty()
+    assert confirm(mut c, "other", 1, review, "wrong").is_empty()
+}
+
+test "same daemon and title keep separate thread drafts" {
+    let s = State { client: connected(), route: "socket", online: true }
+    edit(mut s, 0, s.client.epoch, "First")
+    let second = botlib.client.open("second")
+    assert !second.start().is_empty()
+    let _ = deliver(mut second, r#"{"type":"hello","protocol":1,"server":"test","role":"operator","log_id":"log","heartbeat_ms":1000}"#)
+    let _ = deliver(mut second, sample().replace(r#""t""#, r#""second""#))
+    assert writable(second)
+    s.client = move second
+    assert draft(s).is_empty()
+    edit(mut s, 0, s.client.epoch, "Second")
+    assert draft(s) == "Second"
+    edit(mut s, 0, s.client.epoch, "")
+    assert draft(s).is_empty()
+    s.client = connected()
+    assert draft(s) == "First"
+}
+
+test "a catalog bot selection pins Rowan before reconnecting" {
+    let c = botlib.client.inventory("relative")
+    let hello = r#"{"type":"hello","protocol":1,"server":"Hudson","role":"operator","log_id":"00000000-0000-4000-8000-000000000003","heartbeat_ms":1000}"#
+    let shell = r#"{"type":"snapshot","subscription":1,"sequence":7,"body":{"kind":"shell","threads":[],"bots":[{"id":"00000000-0000-4000-8000-000000000001","name":"Rowan","standing_thread":"00000000-0000-4000-8000-000000000002"}]}}"#
+    assert !c.start().is_empty()
+    assert !deliver(mut c, hello).is_empty()
+    assert deliver(mut c, shell).is_empty() && c.live
+    assert catalog_bot(c, "unknown") is .None
+    let next = catalog_bot(c, "Rowan") ?? botlib.client.open("")
+    assert !next.start().is_empty()
+    assert !deliver(mut next, hello).is_empty()
+    assert deliver(mut next, shell.replace("000002", "000004")).is_empty()
+    assert next.closed && next.error == "identity_changed"
 }
