@@ -1,10 +1,12 @@
-#import <UIKit/UIKit.h>
 #import "Oxi.h"
+#import <UIKit/UIKit.h>
+#import "Controls.h"
 
 #if !TARGET_OS_SIMULATOR
 #error Simulator only
 #endif
 
+BOOL checkPage(OxiPage *page, NSDictionary *projection);
 @interface OxiScene : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
@@ -12,23 +14,40 @@
 @implementation OxiScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session
       options:(UISceneConnectionOptions *)options {
-    UIViewController *root = [UIViewController new];
-    UITextView *text = [UITextView new];
-    text.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    BOOL mounted = oxi_mount((uintptr_t)(__bridge void *)root, (uintptr_t)(__bridge void *)text);
-    if (blood_last_trap_code() || !mounted) {
-        NSLog(@"Blood mount failed");
-        return;
+    uint64_t sceneIndex = [NSUserDefaults.standardUserDefaults integerForKey:@"OxiSceneIndex"];
+    NSMutableArray *pages = [NSMutableArray array];
+    for (uint64_t index = 0; index < 3; index++) {
+        uint64_t route = oxi_route(sceneIndex, index);
+        if (blood_last_trap_code()) return;
+        if (!route) break;
+        OxiPage *page = [OxiPage pageForRoute:route];
+        if (!page) return;
+        [pages addObject:page];
     }
+    if (!pages.count) return;
+    UINavigationController *nav = [UINavigationController new];
+    [nav setViewControllers:pages animated:NO];
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
-    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:root];
+    self.window.rootViewController = nav;
     [self.window makeKeyAndVisible];
 }
 
 - (void)sceneDidBecomeActive:(UIScene *)scene {
     UINavigationController *nav = (UINavigationController *)self.window.rootViewController;
     if (!self.window.isKeyWindow || nav.topViewController.view.window != self.window) return;
-    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"mounted"];
+    OxiPage *page = (OxiPage *)nav.topViewController;
+    [self.window layoutIfNeeded];
+    NSUserDefaults *args = NSUserDefaults.standardUserDefaults;
+    if (![args integerForKey:@"OxiSceneIndex"]) {
+        NSDictionary *projection = copyDisplay();
+        if (!projection || !checkPage(page, projection)) return;
+    } else {
+        NSInteger mode = [args integerForKey:@"OxiSceneIndex"];
+        if ((mode == 1 || mode == 2) && !page.tableView.tableHeaderView) return;
+        if (!page.tableView.visibleCells.count) return;
+    }
+    NSString *stamp = [NSString stringWithFormat:@"mounted-%ld", (long)[args integerForKey:@"OxiRun"]];
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:stamp];
     [@"ok" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 @end

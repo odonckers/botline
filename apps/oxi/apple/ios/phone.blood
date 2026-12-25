@@ -1,0 +1,128 @@
+namespace oxi
+
+// Route keys are local presentation intents. No route submits a command.
+const EMPTY: u64 = 5
+const PREVIEW: u64 = 6
+const THREAD: u64 = 4
+const ACTIVITY: u64 = 1
+const BROWSE: u64 = 2
+const DETAILS: u64 = 3
+const INERT: u64 = 0
+
+struct Line {
+    id: str,
+    text: str,
+    note: str = "",
+    group: bool = true,
+    route: u64 = INERT,
+}
+
+struct Page {
+    title: str,
+    action: str = "",
+    destination: u64 = INERT,
+    artwork: bool = false,
+    beacon: bool = false,
+    lines: Vec<Line> = [],
+}
+
+fn history(mut page: Page, items: Vec<botlib.client.Item>, activity: bool) {
+    let grouped = false
+    for item in items {
+        let tool = item.kind == "command" || item.kind == "tool"
+        if !activity || tool {
+            let kind = if item.kind == "user_message" { "You" } else if item.kind == "assistant_message" { "Assistant" } else { item.kind.clone() }
+            let note = if item.status.is_empty() { kind.clone() } else { "${kind} · ${item.status}" }
+            page.lines.push(Line { id: item.id.clone(), text: item.text.clone(), note: note, group: !tool || !grouped })
+            grouped = tool
+        }
+    }
+}
+
+// This adapter is read-only and only accepts the simulator's synthetic client.
+fn phone(c: botlib.client.Client, route: u64) -> Option<Page> {
+    if !c.live || !c.exists || c.host.server.is_empty() { return .None }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(display(c, DisplayScope {}))
+    let v = std.json.decode_value_bytes(bytes.view_of(), 64) ?? .Null
+    if (botlib.field(v, "v").as_u64() ?? 0) != 1 { return .None }
+    let machine = botlib.text(v, "machine")
+    let peer = botlib.text(v, "peer")
+    let verified = (botlib.field(v, "verified").as_bool() ?? false) && !machine.is_empty() && !peer.is_empty()
+    let context = if verified { "${machine} · ${peer}" } else { botlib.text(v, "server") }
+    let status = if verified { "Verified · Read only" } else { "Unverified · Read-only fixture" }
+    let title = botlib.text(v, "title")
+    if title != c.title || context.is_empty() { return .None }
+    if route == BROWSE {
+        let page = Page { title: "Machines" }
+        page.lines.push(Line { id: "machine", text: context.clone(), note: status.clone() })
+        page.lines.push(Line { id: "thread", text: c.title.clone(), route: THREAD })
+        return .Some(move page)
+    }
+    if route == DETAILS {
+        if c.pending.len() != 1 { return .None }
+        let p = c.pending[0]
+        let page = Page { title: "Request" }
+        page.lines.push(Line { id: "scope", text: p.summary.clone(), note: context.clone() })
+        page.lines.push(Line { id: "readonly", text: "Read-only fixture", note: "No decision can be sent." })
+        return .Some(move page)
+    }
+    if route != THREAD && route != ACTIVITY { return .None }
+    let activity = route == ACTIVITY
+    let page = Page {
+        title: if activity { "Activity" } else { title.clone() },
+        action: if activity { "" } else { "Activity" },
+        destination: if activity { INERT } else { ACTIVITY },
+    }
+    page.lines.push(Line { id: "context", text: context.clone(), note: status.clone() })
+    if activity {
+        for t in c.tasks {
+            page.lines.push(Line { id: t.id.clone(), text: t.title.clone(), note: t.phase.clone() })
+            if !t.doing.is_empty() {
+                page.lines.push(Line { id: "doing-${t.id}", text: t.doing.clone(), group: false })
+            }
+        }
+    }
+    history(mut page, c.items, activity)
+    history(mut page, c.streaming, activity)
+    for p in c.pending {
+        page.lines.push(Line { id: p.id.clone(), text: p.summary.clone(), note: "Pending request",
+            route: if c.pending.len() == 1 { DETAILS } else { INERT } })
+    }
+    .Some(move page)
+}
+
+fn preview(route: u64) -> Option<Page> {
+    if route == EMPTY || route == PREVIEW {
+        let page = Page { title: "Oxi", artwork: true, beacon: route == PREVIEW }
+        page.lines.push(Line { id: "empty", text: "No machine selected", note: "Simulator preview" })
+        return .Some(move page)
+    }
+    let .Some(c) = smoke(fixture()) else { return .None }
+    phone(c, route)
+}
+
+// Scene 0 opens the conversation over its browser. The other scenes are isolated art tests.
+@export("oxi_route")
+pub fn initial(scene: u64, index: u64) -> u64 {
+    if scene == 0 && index == 0 { return BROWSE }
+    if scene == 0 && index == 1 { return THREAD }
+    if scene == 1 && index == 0 { return EMPTY }
+    if scene == 2 && index == 0 { return PREVIEW }
+    if scene == 3 && index == 0 { return BROWSE }
+    if scene == 4 && index == 0 { return THREAD }
+    if scene == 4 && index == 1 { return ACTIVITY }
+    if scene == 5 && index == 0 { return THREAD }
+    if scene == 5 && index == 1 { return DETAILS }
+    INERT
+}
+
+test "native routes preserve the opening message, grouped tools and pending state" {
+    let .Some(p) = preview(THREAD) else { assert false; return }
+    assert p.lines.len() == 6 && p.lines[1].id == "first"
+    assert p.lines[3].group && !p.lines[4].group
+    assert p.lines[4].note == "command" && p.lines[5].route == DETAILS
+    assert preview(EMPTY) is .Some(empty) && empty.artwork && !empty.beacon
+    assert preview(PREVIEW) is .Some(scene) && scene.beacon
+    assert preview(777) is .None
+}

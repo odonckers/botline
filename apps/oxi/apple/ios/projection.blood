@@ -1,0 +1,21 @@
+namespace oxi
+
+priv extern service Receiver {
+    fn copy(json: std.ffi.CStr) = "oxi_display_utf8"
+}
+
+// Synthetic only. Never derive authenticated identity from the server hello.
+@export("oxi_snapshot")
+pub fn snapshot() -> bool {
+    let .Some(c) = smoke(fixture()) else { return false }
+    let json = display(c, DisplayScope {})
+    if json.is_empty() { return false }
+    provide { Receiver, std.mem.Arena } {
+        try {
+            Receiver.copy(std.ffi.CStr.from_str(json)?)
+            true
+        } catch {
+            std.Malformed { .. } => false,
+        }
+    }
+}
