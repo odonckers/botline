@@ -11,6 +11,7 @@
 
 
 static NSData *outgoing;
+static NSString *acceptedDraft;
 static BOOL closed;
 static BOOL writing(void) {
     return sessionView && [displayV1[@"verified"] boolValue] && [displayV1[@"live"] boolValue] &&

@@ -1,10 +1,37 @@
-// Source-list vibrancy can disappear when AppKit caches the view offscreen.
-// Use the same semantic selection in the running window and review images.
+// Keep AppKit disclosure, focus and AX selection. Draw one opaque background
+// without the source-list material compositing another selection above it.
+@interface OxiOutline : NSOutlineView
+@end
+@implementation OxiOutline
+- (BOOL)allowsVibrancy { return NO; }
+@end
+
+@interface OxiOutlineLabel : NSTextField
+@end
+@implementation OxiOutlineLabel
+- (BOOL)allowsVibrancy { return NO; }
+@end
+
 @interface OxiRowView : NSTableRowView
 @end
 @implementation OxiRowView
+- (BOOL)allowsVibrancy { return NO; }
 - (NSBackgroundStyle)interiorBackgroundStyle { return NSBackgroundStyleNormal; }
-- (void)drawSelectionInRect:(NSRect)dirty {
+- (void)setSelected:(BOOL)value {
+    [super setSelected:value];
+    self.needsDisplay = YES;
+}
+- (void)setEmphasized:(BOOL)value {
+    [super setEmphasized:value];
+    self.needsDisplay = YES;
+}
+- (void)viewDidChangeEffectiveAppearance {
+    [super viewDidChangeEffectiveAppearance];
+    self.needsDisplay = YES;
+}
+- (void)drawBackgroundInRect:(NSRect)dirty {
+    [super drawBackgroundInRect:dirty];
+    if (!self.selected) return;
     NSRect rect = NSInsetRect(self.bounds,3,1);
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:7 yRadius:7];
     BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:

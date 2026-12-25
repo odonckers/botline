@@ -42,11 +42,28 @@ uint64_t oxi_mac_receive(const char *json) {
             [liveWindow.window orderOut:nil];
             return 0;
         }
-        if ([sessionView isEqual:s]) return 1;
+        if ([sessionView isEqual:s] && [acceptedDraft isEqual:s[@"draft"]]) {
+            liveWindow.send.enabled = writing() && liveWindow.draft.string.length &&
+                [liveWindow.draft.string isEqual:s[@"draft"]];
+            return 1;
+        }
         if (outgoing) return 0;
         NSDictionary *old = displayV1;
         BOOL same = sameConversation(old,s[@"display"]);
+        // A draft echo changes neither the view hierarchy nor the authority
+        // captured by existing controls. Keep their original snapshot alive.
+        if (same && [s[@"draft"] isKindOfClass:NSString.class] &&
+            [liveWindow.draft.string isEqual:s[@"draft"]]) {
+            NSMutableDictionary *echo = [sessionView mutableCopy];
+            echo[@"draft"] = s[@"draft"];
+            if ([echo isEqual:s]) {
+                acceptedDraft = s[@"draft"];
+                liveWindow.send.enabled = writing() && acceptedDraft.length > 0;
+                return 1;
+            }
+        }
         sessionView = s;
+        acceptedDraft = field(s,@"draft");
         displayV1 = s[@"display"];
         receivedDisplay = YES;
         mountDisplay();
@@ -74,7 +91,8 @@ uint64_t oxi_mac_receive(const char *json) {
             [liveWindow.outline reloadData];
             [liveWindow.outline expandItem:nil expandChildren:YES];
             if (!same) {
-                [liveWindow.draft.undoManager removeAllActionsWithTarget:liveWindow.draft];
+                [liveWindow.draft.inputContext discardMarkedText];
+                [liveWindow.draft.undoManager removeAllActions];
                 liveWindow.draft.string = @"";
                 liveWindow.inspector.collapsed = YES;
             }
@@ -89,7 +107,8 @@ uint64_t oxi_mac_receive(const char *json) {
         }
         [liveWindow.draft setAccessibilityLabel:slot[8]];
         liveWindow.draft.editable = writing();
-        liveWindow.send.enabled = writing() && liveWindow.draft.string.length > 0;
+        liveWindow.send.enabled = writing() && liveWindow.draft.string.length > 0 &&
+            [liveWindow.draft.string isEqual:s[@"draft"]];
         return 1;
     }
 }

@@ -92,7 +92,12 @@ static NSViewController *controller(NSView *v) {
 }
 - (NSView *)outlineView:(NSOutlineView *)v viewForTableColumn:(NSTableColumn *)c item:(id)item {
     PreviewRow *row = item;
-    NSTextField *f = [NSTextField labelWithString:row.text];
+    OxiOutlineLabel *f = [OxiOutlineLabel new];
+    f.editable = NO;
+    f.selectable = NO;
+    f.bordered = NO;
+    f.drawsBackground = NO;
+    f.stringValue = row.text;
     f.font = [NSFont preferredFontForTextStyle:NSFontTextStyleCallout options:@{}];
     f.lineBreakMode = NSLineBreakByTruncatingTail;
     f.toolTip = row.text;
@@ -144,12 +149,12 @@ static NSViewController *controller(NSView *v) {
     queueEvent(sessionView,@"browse",@{@"path":self.machine.stringValue});
 }
 - (void)sendText:(id)sender {
-    if (writing() && self.draft.string.length && !self.draft.hasMarkedText &&
+    if (writing() && self.draft.string.length && [self.draft.string isEqual:acceptedDraft] && !self.draft.hasMarkedText &&
         queueEvent(sessionView,@"send",@{@"text":self.draft.string})) self.send.enabled = NO;
 }
 - (void)textDidChange:(NSNotification *)note {
     if (note.object != self.draft || !writing() || self.draft.hasMarkedText) return;
-    self.send.enabled = self.draft.string.length > 0;
+    self.send.enabled = NO;
     queueEvent(sessionView,@"draft",@{@"text":self.draft.string});
 }
 - (void)windowWillClose:(NSNotification *)note { [self wake:0]; }
@@ -395,14 +400,15 @@ static NSViewController *controller(NSView *v) {
     self.split.splitView.vertical = YES;
     self.split.splitView.dividerStyle = NSSplitViewDividerStyleThin;
 
-    NSOutlineView *tree = [NSOutlineView new];
+    NSOutlineView *tree = [OxiOutline new];
     self.outline = tree;
     NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"machine"];
     col.resizingMask = NSTableColumnAutoresizingMask;
     [tree addTableColumn:col];
     tree.outlineTableColumn = col;
     tree.headerView = nil;
-    tree.style = NSTableViewStyleSourceList;
+    tree.style = NSTableViewStylePlain;
+    tree.selectionHighlightStyle = NSTableViewSelectionHighlightStyleNone;
     tree.rowHeight = MAX(28,ceil([NSFont preferredFontForTextStyle:NSFontTextStyleCallout options:@{}].pointSize)+12);
     tree.indentationPerLevel = 11;
     tree.backgroundColor = NSColor.clearColor;
@@ -600,4 +606,4 @@ uint64_t oxi_next(void) {
     }
 }
 
-#import "live.h"
+#import "mac-loop.h"
