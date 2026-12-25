@@ -8,19 +8,24 @@ confirmation helper are excluded.
 
 ```sh
 ./stage.sh fixture && python3 check.py
-# On macOS with the live AppKit adapter in ../mac (or set OXI_MAC)
+./stage.sh mac-fixture && python3 check.py mac-fixture
+# On macOS with Xcode
 ./stage.sh mac
 .blood/oxi-mac
 ```
 
-The fixture uses a line-based C host and temporary Unix sockets. Neither ships
+The fixtures use a line-based C host and temporary Unix sockets. Neither ships
 in the Mac build. The live transport requires a same-UID local botlib session.
 
 ## Main-thread ABI
 
-Implement both functions in [live.h](live.h). Copy the JSON synchronously.
-Blood presents once before each input. Poll with `{"type":"tick"}` every 40 ms.
-Use one UTF-8 JSON object per event, at most 65536 bytes, without a terminator.
+The portable host implements [live.h](live.h). The Mac stage uses host
+`09d1a5e0` from Git or `OXI_MAC` pointing to a compatible source directory.
+Its Blood adapter calls `oxi_mac_receive` with NUL-terminated JSON and
+`oxi_mac_take` with a 65536-byte buffer. The mac-fixture test compiles against
+that host’s actual header. Both hosts copy synchronously.
+Blood presents once before each input. Poll with `{"type":"tick"}` every 40–50 ms.
+Use one UTF-8 JSON object per event, at most 65536 bytes, excluding any terminator. Mac reserves one byte for NUL.
 
 Snapshot strings are `binding route selection epoch review request option draft status`.
 `online` and `catalog` are booleans. `display` is the v1 object.

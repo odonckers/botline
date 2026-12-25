@@ -13,3 +13,17 @@ uint64_t oxi_live_next(uint8_t *json, uint64_t capacity) {
     }
     return ch == EOF && (n || ferror(stdin)) ? UINT64_MAX : n;
 }
+
+#ifdef MAC_FIXTURE
+#include "mac-host.h"
+#include <string.h>
+uint64_t oxi_mac_receive(const char *json) {
+    return oxi_live_present((const uint8_t *)json, strlen(json));
+}
+uint64_t oxi_mac_take(uint8_t *json, uint64_t capacity) {
+    uint64_t n = oxi_live_next(json, capacity);
+    if (n >= capacity) return UINT64_MAX;
+    json[n] = 0;
+    return n;
+}
+#endif

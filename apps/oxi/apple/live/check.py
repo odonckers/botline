@@ -4,6 +4,7 @@ import os
 import select
 import socket
 import struct
+import sys
 import subprocess
 import tempfile
 from contextlib import ExitStack
@@ -13,6 +14,7 @@ THREAD = "00000000-0000-4000-8000-000000000001"
 LOG = "00000000-0000-4000-8000-000000000002"
 BOT = "00000000-0000-4000-8000-000000000003"
 ROOT = Path(__file__).resolve().parent
+BINARY = ROOT / ".blood" / ("oxi-mac-fixture" if sys.argv[1:] == ["mac-fixture"] else "oxi-fixture")
 
 
 def send(peer, **frame):
@@ -152,6 +154,19 @@ def exercise(stack, app, directory):
     event("browse", path=b.getsockname())
     changed = accept(b, BOT)
     assert changed.recv(1) == b"" and view["display"]["error"] == "identity_changed"
+    browse(b)
+    allowed = conversation(b)
+    event("choose", request="r", option="one")
+    assert view["review"] and view["option"] == "one"
+    quiet(allowed)
+    event("confirm", request="r", option="one", review=view["review"])
+    grant = read(allowed)
+    assert grant["body"]["thread"] == THREAD
+    assert grant["body"]["command"] == dict(type="answer_request", request="r",
+                                               answer=dict(kind="choose", option="one"))
+    send(allowed, type="response", id=grant["id"], body=dict(kind="outcome", result="accepted", events=1))
+    event("tick")
+    assert not view["review"] and not view["display"]["resolved"]
     browse(a)
     peer = conversation(a)
     assert view["draft"] == "Check the tag"
@@ -170,6 +185,8 @@ def exercise(stack, app, directory):
     for field in (*scope(view), *answer):
         event("confirm", **{**answer, field: "wrong"})
         quiet(peer)
+    event("confirm", **answer, epoch=int(view["epoch"]))
+    quiet(peer)
     event("confirm", **answer)
     frame = read(peer)
     assert frame["body"]["command"]["answer"]["option"] == "no"
@@ -184,11 +201,11 @@ def exercise(stack, app, directory):
 if __name__ == "__main__":
     with ExitStack() as stack:
         directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="oxi-", dir="/private/tmp" if os.uname().sysname == "Darwin" else None))
-        app = stack.enter_context(subprocess.Popen([ROOT / ".blood/oxi-fixture"], stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+        app = stack.enter_context(subprocess.Popen([BINARY], stdin=subprocess.PIPE, stdout=subprocess.PIPE))
         stack.callback(app.kill)
         exercise(stack, app, directory)
         app.stdin.close()
         assert app.wait(timeout=5) == 0
-        assert subprocess.run([ROOT / ".blood/oxi-fixture"], input=b"x" * 65537 + b"\n",
+        assert subprocess.run([BINARY], input=b"x" * 65537 + b"\n",
                               stdout=subprocess.DEVNULL, timeout=5).returncode == 2
         print("live ABI and socket checks passed")

@@ -1,0 +1,17 @@
+namespace oxi
+
+// AppKit adapter at 086f0de consumes NUL-terminated JSON and copies synchronously.
+extern service LiveHost {
+    fn receive(json: std.ffi.CStr) -> u64 = "oxi_mac_receive"
+    fn next(mut json: [u8]) -> u64 = "oxi_mac_take"
+}
+
+fn publish_live(json: str) -> bool needs { LiveHost } {
+    provide { std.mem.Arena } {
+        try {
+            LiveHost.receive(std.ffi.CStr.from_str(json)?) == 1
+        } catch {
+            std.Malformed { .. } => false,
+        }
+    }
+}

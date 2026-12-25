@@ -1,10 +1,5 @@
 namespace oxi
 
-extern service LiveHost {
-    fn present(json: [u8]) -> u64 = "oxi_live_present"
-    fn next(mut json: [u8]) -> u64 = "oxi_live_next"
-}
-
 struct Live {
     state: State = State {},
     token: str = "",
@@ -173,9 +168,7 @@ pub fn main() -> u8 {
         let live = Live {}
         let input = std.bytes.Bytes.zeroed(65536)
         loop {
-            let out = std.bytes.Bytes.new()
-            out.push_str(live_snapshot(live))
-            if LiveHost.present(out.view_of()) != 1 { return 1 }
+            if !publish_live(live_snapshot(live)) { return 1 }
             let n = LiveHost.next(mut input.slice_mut(0, 65536))
             if n == 0 { return 0 }
             if n > 65536 { return 2 }
