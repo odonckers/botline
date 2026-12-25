@@ -1,0 +1,121 @@
+namespace oxi
+
+@derive(std.Json) pub struct ChangeLine {
+    old: str = "",
+    new: str = "",
+    kind: str,
+    text: str,
+}
+
+@derive(std.Json) pub struct ChangeFile {
+    path: str,
+    added: u64 = 0,
+    removed: u64 = 0,
+    lines: Vec<ChangeLine> = [],
+}
+
+@derive(std.Json) pub struct Changes {
+    files: Vec<ChangeFile> = [],
+    truncated: bool = false,
+}
+
+priv struct PatchRange { pos: u64, left: u64 }
+
+priv fn patch_range(token: str, sign: str) -> Option<PatchRange> {
+    let body = std.text.strip_prefix(token, sign) ?? ""
+    let parts = std.text.split(body, ",")
+    if parts.is_empty() || parts.len() > 2 { return .None }
+    let pos = std.num.parse_u64(parts[0]) ?? 4294967296
+    let count: u64 = if parts.len() == 2 { std.num.parse_u64(parts[1]) ?? 4294967296 } else { 1 }
+    if pos > 4294967295 || count > 4294967295 || (pos == 0 && count != 0) { return .None }
+    .Some(PatchRange { pos: pos, left: count })
+}
+
+priv fn patch_path(line: str, marker: str, prefix: str) -> str {
+    let raw = std.text.strip_prefix(line, marker) ?? ""
+    let path = std.text.split(raw, "\t")[0].clone()
+    std.text.strip_prefix(path, prefix) ?? path.clone()
+}
+
+priv fn patch_rows(mut d: Changes, text: str, mut budget: u64) {
+    let rows = std.text.lines(text)
+    let i: u64 = 0
+    let file = ChangeFile { path: "" }
+    while i < rows.len() {
+        let row = rows[i]
+        i += 1
+        if row.starts_with("--- ") && i < rows.len() && rows[i].starts_with("+++ ") {
+            if !file.lines.is_empty() { d.files.push(move file) }
+            let before = patch_path(row, "--- ", "a/")
+            let after = patch_path(rows[i], "+++ ", "b/")
+            i += 1
+            file = ChangeFile { path: if after == "/dev/null" { before.clone() } else { after.clone() } }
+            if d.files.len() >= 32 { d.truncated = true; return }
+            continue
+        }
+        if file.path.is_empty() || !row.starts_with("@@ ") { continue }
+        let header = std.text.split(row, " ")
+        if header.len() < 4 || header[3] != "@@" { d.truncated = true; break }
+        let .Some(old) = patch_range(header[1], "-") else { d.truncated = true; break }
+        let .Some(next) = patch_range(header[2], "+") else { d.truncated = true; break }
+        if budget == 0 { d.truncated = true; break }
+        file.lines.push(ChangeLine { kind: "hunk", text: row.clone() })
+        budget -= 1
+        while old.left > 0 || next.left > 0 {
+            if i >= rows.len() || budget == 0 { d.truncated = true; break }
+            let body = rows[i]
+            i += 1
+            if body == "\\ No newline at end of file" { continue }
+            let plus = body.starts_with("+")
+            let minus = body.starts_with("-")
+            if (!plus && !minus && !body.starts_with(" ")) || (!plus && old.left == 0) || (!minus && next.left == 0) {
+                d.truncated = true
+                break
+            }
+            let marker = if plus { "+" } else if minus { "-" } else { " " }
+            let line = ChangeLine {
+                kind: if plus { "add" } else if minus { "remove" } else { "context" },
+                text: std.text.strip_prefix(body, marker) ?? "",
+            }
+            if !plus { line.old = "${old.pos}"; old.pos += 1; old.left -= 1 }
+            if !minus { line.new = "${next.pos}"; next.pos += 1; next.left -= 1 }
+            if plus { file.added += 1 }
+            if minus { file.removed += 1 }
+            file.lines.push(move line)
+            budget -= 1
+        }
+        if d.truncated { break }
+    }
+    if !file.lines.is_empty() { d.files.push(move file) }
+}
+
+// Supply only authorized captures from this exact display scope. Item.text is never output.
+pub fn changes(items: Vec<botlib.client.Item>, outputs: Vec<botlib.client.Output>) -> Changes {
+    let d = Changes {}
+    let budget: u64 = 1000
+    let bytes: u64 = 65536
+    let seen: u64 = 0
+    for capture in outputs {
+        if seen == 32 { d.truncated = true; break }
+        seen += 1
+        if capture.state != "ready" || capture.item.is_empty() || !capture.error.is_empty() { continue }
+        let kind = botlib.text(capture.result, "kind")
+        if kind != "command" && kind != "tool" { continue }
+        if kind == "tool" && botlib.field(capture.result, "is_error").as_bool() != .Some(false) { continue }
+        let matches: u64 = 0
+        let eligible = false
+        for item in items {
+            if item.id == capture.item {
+                matches += 1
+                eligible = item.kind == kind
+            }
+        }
+        if matches != 1 || !eligible { continue }
+        let patch = botlib.text(capture.result, "output")
+        if patch.len() > bytes { d.truncated = true; break }
+        bytes -= patch.len()
+        patch_rows(mut d, patch, mut budget)
+        if d.truncated { break }
+    }
+    d
+}
