@@ -1,0 +1,13 @@
+Package {
+    name: "lookout"
+    entry: "lookout.main"
+    ffi: .Some { value: Ffi {
+        symbols: ["oxi_put", "oxi_next"]
+        macos: Link {
+            c_sources: ["host.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AppKit", "QuartzCore"]
+        }
+        linux: Link { c_sources: ["fixture.c"] }
+    } }
+}

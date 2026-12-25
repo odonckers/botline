@@ -1,0 +1,58 @@
+namespace lookout
+
+extern service AppKit {
+    fn put(slot: u64, text: [u8]) -> u64 = "oxi_put"
+    fn next() -> u64 = "oxi_next"
+}
+
+fn put(slot: u64, text: str) -> bool needs { AppKit } {
+    let b = std.bytes.Bytes.with_capacity(text.len)
+    b.push_str(text)
+    AppKit.put(slot, b.view_of()) == 1
+}
+
+// Fixed synthetic snapshot. No client, file access or approval authority.
+fn snapshot() -> bool needs { AppKit } {
+    put(0, "Mac Studio · Hudson") &&
+    put(1, "Rowan") &&
+    put(2, "Verify release · Waiting") &&
+    put(3, "Verify release") &&
+    put(4, "You\nPlease verify the release.\n\nRowan\nThe version matches. I need to check the release notes next.\n\n1 of 2 checks complete\nCheck version  ·  Done\nRead CHANGELOG.md  ·  Waiting for approval") &&
+    put(5, "Read CHANGELOG.md once?") &&
+    put(6, "Rowan would receive the file contents in this session on Mac Studio · Hudson. No writes or release. This demo reads no files.") &&
+    put(7, "Review request…") &&
+    put(8, "Message Rowan · Draft only") &&
+    put(9, "Activity") &&
+    put(10, "Version checked\nWaiting for approval") &&
+    put(11, "Memory") &&
+    put(12, "No saved memories in this fixture.") &&
+    put(13, "Switch machine…") &&
+    put(14, "Mac mini · Unverified\nSwitching is unavailable in this fixture.") &&
+    put(15, "Commands") &&
+    put(16, "⇧⌘P   Commands\n⌘.   Activity\n⌘T   New tab\n⌃⌘S   Sidebar") &&
+    put(17, "New tab") &&
+    put(18, "New tab requested · Fixture only") &&
+    put(19, "Machines")
+}
+
+fn run() -> u8 needs { AppKit } {
+    if !snapshot() { return 1 }
+    loop {
+        let event = AppKit.next()
+        if event == 0 { return 0 }
+        if event < 5 || event > 17 || event % 2 == 0 { return 2 }
+        // Fixed fixture pairs. The app owner supplies the real projection.
+        if !put(20, if event == 5 { "Review only · No decision sent" } else { "Preview" }) { return 1 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { AppKit } { run() }
+}
+
+test "host accepts UTF-8 and refuses unknown slots" {
+    provide { AppKit } {
+        assert put(0, "Hudson · ✓")
+        assert !put(99, "unknown")
+    }
+}
