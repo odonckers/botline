@@ -1,0 +1,29 @@
+namespace oxi
+
+fn apply_frame(mut c: botlib.client.Client, json: str) {
+    let data = botlib.frame(json)
+    let _ = c.feed(data.view_of())
+}
+
+fn test_client() -> botlib.client.Client {
+    let c = botlib.client.open("t")
+    let _ = c.start()
+    apply_frame(mut c, r#"{"type":"hello","protocol":1,"server":"station","role":"operator","log_id":"log","heartbeat_ms":1000}"#)
+    apply_frame(mut c, r#"{"type":"snapshot","subscription":1,"sequence":7,"body":{"kind":"thread","stream":{"id":"t","version":4,"thread":{"id":"t","title":"Same title","role":{"bot":"b","task":"child"},"turns":[{"id":"u","state":{"phase":"running"}}],"items":[{"id":"a","turn":"u","content":{"user_message":{"text":"First"}}},{"id":"z","turn":"u","content":{"harness":{"kind":"text","text":"Last 🌲"}}}],"requests":[{"id":"r","turn":"u","details":{"kind":"approval","action":"file_read","summary":"Read /project/notes","options":[{"id":"x","label":"Allow"},{"id":"y","label":"Deny","description":"Refuse this request"}]}}]}}}}"#)
+    assert c.live && c.pending.len() == 1
+    move c
+}
+
+fn test_scope(c: botlib.client.Client) -> DisplayScope {
+    DisplayScope {
+        machine: "m", peer: "peer", route: "local", server: "station", log_id: "log",
+        bot: "b", thread: "t", task: "child", selection: 9007199254740993, epoch: c.epoch, verified: true,
+    }
+}
+
+@export("oxi_display_test")
+pub fn display_test() -> bool {
+    let c = test_client()
+    let s = test_scope(c)
+    provide { DisplayHost } { publish_display(c, s) }
+}
