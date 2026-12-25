@@ -3,8 +3,8 @@
 #import "Oxi.h"
 
 @interface OxiLine : NSObject
-@property(nonatomic, copy) NSString *label, *note, *identifier;
-@property(nonatomic) uint64_t destination;
+@property(nonatomic, copy) NSString *label, *note, *identifier, *icon;
+@property(nonatomic) uint64_t destination, style;
 @end
 @implementation OxiLine
 @end
@@ -32,6 +32,7 @@ NSDictionary *copyDisplay(void) {
     NSMutableArray<NSMutableArray<OxiLine *> *> *_groups;
     uint64_t _action;
     OxiArtwork *_art;
+    NSString *_footer;
 }
 
 + (instancetype)pageForRoute:(uint64_t)route {
@@ -76,10 +77,24 @@ NSDictionary *copyDisplay(void) {
     self.navigationItem.backButtonDisplayMode = UINavigationItemBackButtonDisplayModeMinimal;
 }
 
+- (void)setFooter:(NSString *)label {
+    _footer = [label copy];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return section + 1 == _groups.count ? _footer : nil;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
+    return _footer && section + 1 == _groups.count ? UITableViewAutomaticDimension : 6;
+}
+
 - (BOOL)addText:(NSString *)label note:(NSString *)note identifier:(NSString *)identifier
-        section:(BOOL)section destination:(uint64_t)destination {
+        section:(BOOL)section destination:(uint64_t)destination icon:(NSString *)icon style:(uint64_t)style {
     if (!identifier.length || (!label.length && !note.length)) return NO;
     OxiLine *line = [OxiLine new];
+    line.icon = icon;
+    line.style = style;
     line.label = label;
     line.note = note;
     line.identifier = identifier;
@@ -126,11 +141,37 @@ NSDictionary *copyDisplay(void) {
     content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     content.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+    BOOL message = line.style == 1 || line.style == 2;
+    if (message) {
+        content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        content.textProperties.color = UIColor.secondaryLabelColor;
+        content.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        content.secondaryTextProperties.color = UIColor.labelColor;
+        content.textToSecondaryTextVerticalPadding = 5;
+    }
+    if (line.style == 1) {
+        UIImage *mark = [UIImage imageNamed:@"header.png"];
+        if (mark) {
+            UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(24, 24)];
+            content.image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                CGContextSetInterpolationQuality(ctx.CGContext, kCGInterpolationNone);
+                [mark drawInRect:CGRectMake(0, 0, 24, 24)];
+            }];
+            content.imageProperties.cornerRadius = 5;
+        }
+    } else if (line.icon.length) {
+        content.image = [UIImage systemImageNamed:line.icon];
+        content.imageProperties.tintColor = line.style == 3 ? UIColor.systemOrangeColor : UIColor.secondaryLabelColor;
+    }
+    if (line.style == 3) content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    cell.backgroundConfiguration = line.style == 1 ? [UIBackgroundConfiguration clearConfiguration]
+                                                  : [UIBackgroundConfiguration listGroupedCellConfiguration];
     cell.contentConfiguration = content;
     cell.accessoryType = line.destination ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
     cell.selectionStyle = line.destination ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     cell.accessibilityIdentifier = line.identifier;
     cell.accessibilityLabel = line.note.length ? [NSString stringWithFormat:@"%@, %@", line.label, line.note] : line.label;
+    cell.accessibilityHint = line.destination ? @"Opens details" : nil;
     cell.accessibilityTraits = line.destination ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
     return cell;
 }

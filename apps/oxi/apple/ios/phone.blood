@@ -13,6 +13,8 @@ struct Line {
     id: str,
     text: str,
     note: str = "",
+    icon: str = "",
+    style: u64 = 0,
     group: bool = true,
     route: u64 = INERT,
 }
@@ -21,22 +23,41 @@ struct Page {
     title: str,
     action: str = "",
     destination: u64 = INERT,
+    footer: str = "",
     artwork: bool = false,
     beacon: bool = false,
     lines: Vec<Line> = [],
 }
 
-fn history(mut page: Page, items: Vec<botlib.client.Item>, activity: bool) {
+const TOOL_BASE: u64 = 100
+
+fn history(mut page: Page, items: Vec<botlib.client.Item>, activity: bool, base: u64) {
     let grouped = false
-    for item in items {
+    for i in 0..items.len() {
+        let item = items[i]
         let tool = item.kind == "command" || item.kind == "tool"
-        if !activity || tool {
-            let kind = if item.kind == "user_message" { "You" } else if item.kind == "assistant_message" { "Assistant" } else { item.kind.clone() }
-            let note = if item.status.is_empty() { kind.clone() } else { "${kind} · ${item.status}" }
-            page.lines.push(Line { id: item.id.clone(), text: item.text.clone(), note: note, group: !tool || !grouped })
-            grouped = tool
+        if tool {
+            let result = if item.status.is_empty() { "Status unknown" } else { item.status.clone() }
+            let symbol = if item.status == "completed" { "checkmark.circle" }
+                else if item.status == "failed" { "xmark.circle" } else { "questionmark.circle" }
+            page.lines.push(Line { id: item.id.clone(), text: item.text.clone(), note: result,
+                group: !grouped, icon: symbol, route: base + i })
+            grouped = true
+        } else if !activity {
+            let speaker = if item.kind == "user_message" { "You" }
+                else if item.kind == "assistant_message" { "Assistant" } else { item.kind.clone() }
+            let name = if item.status.is_empty() { speaker.clone() } else { "${speaker} · ${item.status}" }
+            page.lines.push(Line { id: item.id.clone(), text: name, note: item.text.clone(),
+                style: if item.kind == "user_message" { 2 } else { 1 } })
+            grouped = false
         }
     }
+}
+
+fn request_field(mut page: Page, details: std.json.Value, key: str, name: str) {
+    let value = botlib.text(details, key)
+    page.lines.push(Line { id: key.clone(), text: name.clone(), group: false,
+        note: if value.trim().is_empty() { "Not supplied" } else { value.clone() } })
 }
 
 // This adapter is read-only and only accepts the simulator's synthetic client.
@@ -49,21 +70,45 @@ fn phone(c: botlib.client.Client, route: u64) -> Option<Page> {
     let verified = (botlib.field(v, "verified").as_bool() ?? false) && !machine.is_empty() && !peer.is_empty()
     if !verified || botlib.field(v, "live").as_bool() != .Some(true) || botlib.field(v, "exists").as_bool() != .Some(true) { return .None }
     let context = "${machine} · ${peer}"
-    let status = "Synthetic fixture · Verified · Read only"
+    let status = "Demo · Verified · Read only"
     let title = botlib.text(v, "title")
     if title != c.title || context.is_empty() { return .None }
     if route == BROWSE {
         let page = Page { title: "Machines" }
+        page.lines.push(Line { id: "machine", icon: "desktopcomputer", text: context.clone(), note: status.clone() })
+        page.lines.push(Line { id: "thread", text: c.title.clone(), group: false, icon: "bubble.left",
+            note: if c.pending.is_empty() { "Session" } else { "Request pending" }, route: THREAD })
+        return .Some(move page)
+    }
+    // Index into this immutable simulator snapshot only. Never a command target.
+    if route >= TOOL_BASE {
+        let i = route - TOOL_BASE
+        let items = c.items.clone()
+        for part in c.streaming { items.push(part.clone()) }
+        if i >= items.len() { return .None }
+        let item = items[i]
+        if item.kind != "command" && item.kind != "tool" { return .None }
+        let page = Page { title: "Tool details" }
         page.lines.push(Line { id: "machine", text: context.clone(), note: status.clone() })
-        page.lines.push(Line { id: "thread", text: c.title.clone(), route: THREAD })
+        page.lines.push(Line { id: "tool", text: item.text.clone(), note: item.kind.clone() })
+        page.lines.push(Line { id: "result", text: "Status", group: false,
+            note: if item.status.is_empty() { "Unknown" } else { item.status.clone() } })
+        page.lines.push(Line { id: "turn", text: "Turn", note: item.turn.clone(), group: false })
         return .Some(move page)
     }
     if route == DETAILS {
         if c.pending.len() != 1 { return .None }
         let p = c.pending[0]
         let page = Page { title: "Request" }
-        page.lines.push(Line { id: "scope", text: p.summary.clone(), note: context.clone() })
-        page.lines.push(Line { id: "readonly", text: "Read-only fixture", note: "No decision can be sent." })
+        page.lines.push(Line { id: "machine", text: context.clone(), note: status.clone(), icon: "desktopcomputer" })
+        page.lines.push(Line { id: "summary", text: p.summary.clone(), note: "Pending request", icon: "hand.raised", style: 3 })
+        let details = std.json.decode<std.json.Value>(p.details) ?? .Null
+        request_field(mut page, details, "requester", "Requester")
+        request_field(mut page, details, "path", "Full path")
+        request_field(mut page, details, "scope", "Scope")
+        request_field(mut page, details, "recipient", "Recipient")
+        request_field(mut page, details, "consequence", "Consequences")
+        page.lines.push(Line { id: "readonly", text: "Read-only demo", note: "No decision can be sent." })
         return .Some(move page)
     }
     if route != THREAD && route != ACTIVITY { return .None }
@@ -73,8 +118,12 @@ fn phone(c: botlib.client.Client, route: u64) -> Option<Page> {
         action: if activity { "" } else { "Activity" },
         destination: if activity { INERT } else { ACTIVITY },
     }
-    page.lines.push(Line { id: "context", text: context.clone(), note: status.clone() })
+    if !activity { page.footer = "Read only. This demo can’t send messages or decisions." }
+    page.lines.push(Line { id: "context", icon: "desktopcomputer", text: context.clone(), note: status.clone() })
     if activity {
+        for turn in c.turns {
+            page.lines.push(Line { id: turn.id.clone(), text: title.clone(), note: turn.phase.clone(), icon: "waveform.path.ecg" })
+        }
         for t in c.tasks {
             page.lines.push(Line { id: t.id.clone(), text: t.title.clone(), note: t.phase.clone() })
             if !t.doing.is_empty() {
@@ -82,10 +131,10 @@ fn phone(c: botlib.client.Client, route: u64) -> Option<Page> {
             }
         }
     }
-    history(mut page, c.items, activity)
-    history(mut page, c.streaming, activity)
+    history(mut page, c.items, activity, TOOL_BASE)
+    history(mut page, c.streaming, activity, TOOL_BASE + c.items.len())
     for p in c.pending {
-        page.lines.push(Line { id: p.id.clone(), text: p.summary.clone(), note: "Pending request",
+        page.lines.push(Line { id: p.id.clone(), text: p.summary.clone(), note: "Pending request", icon: "hand.raised", style: 3,
             route: if c.pending.len() == 1 { DETAILS } else { INERT } })
     }
     .Some(move page)
@@ -95,6 +144,7 @@ fn preview(route: u64) -> Option<Page> {
     if route == EMPTY || route == PREVIEW {
         let page = Page { title: "Oxi", artwork: true, beacon: route == PREVIEW }
         page.lines.push(Line { id: "empty", text: "No machine selected", note: "Simulator preview" })
+        page.lines.push(Line { id: "browse", text: "Browse machines", icon: "desktopcomputer", route: BROWSE })
         return .Some(move page)
     }
     let .Some(c) = smoke(fixture()) else { return .None }
@@ -120,8 +170,13 @@ test "native routes preserve the opening message, grouped tools and pending stat
     let .Some(p) = preview(THREAD) else { assert false; return }
     assert p.lines.len() == 6 && p.lines[1].id == "first"
     assert p.lines[3].group && !p.lines[4].group
-    assert p.lines[4].note == "command" && p.lines[5].route == DETAILS
+    assert p.lines[4].note == "Status unknown" && p.lines[5].route == DETAILS
     assert preview(EMPTY) is .Some(empty) && empty.artwork && !empty.beacon
     assert preview(PREVIEW) is .Some(scene) && scene.beacon
+    assert !p.footer.is_empty() && p.lines[1].text == "Assistant" && p.lines[2].text == "You"
+    assert preview(p.lines[4].route) is .Some(tool) && tool.lines[2].note == "Unknown"
+    assert preview(DETAILS) is .Some(d) && d.lines[0].note.contains("Verified") && d.lines[3].note == "Not supplied"
+    assert preview(BROWSE) is .Some(b) && !b.lines[1].group
+    assert preview(EMPTY) is .Some(e) && e.lines[1].route == BROWSE
     assert preview(777) is .None
 }

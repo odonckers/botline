@@ -10,8 +10,9 @@ priv extern service UIKit {
     @objc("setTitle:") fn set_title(controller: Object, title: Object)
     @objc("title") fn title(controller: Object) -> Object
     @objc("isEqualToString:") fn equal(a: Object, b: Object) -> bool
-    @objc("addText:note:identifier:section:destination:") fn add(controller: Object, text: Object, note: Object, id: Object, section: bool, destination: u64) -> bool
+    @objc("addText:note:identifier:section:destination:icon:style:") fn add(controller: Object, text: Object, note: Object, id: Object, section: bool, destination: u64, icon: Object, style: u64) -> bool
     @objc("showImage:frames:offset:duration:") fn image(controller: Object, name: Object, frames: Object, offset: u64, ms: u64)
+    @objc("setFooter:") fn footer(controller: Object, label: Object)
     @objc("setAction:destination:") fn action(controller: Object, label: Object, destination: u64)
 }
 
@@ -33,9 +34,10 @@ pub fn mount(address: u64, route: u64) -> bool {
                 let frames = if page.beacon { "beacon-0 beacon-1 beacon-2 beacon-3 beacon-2 beacon-1" } else { "" }
                 UIKit.image(controller, native("Oxi")?, native(frames)?, 560, 750)
             }
+            if !page.footer.is_empty() { UIKit.footer(controller, native(page.footer)?) }
             if !page.action.is_empty() { UIKit.action(controller, native(page.action)?, page.destination) }
             for row in page.lines {
-                if !UIKit.add(controller, native(row.text)?, native(row.note)?, native(row.id)?, row.group, row.route) {
+                if !UIKit.add(controller, native(row.text)?, native(row.note)?, native(row.id)?, row.group, row.route, native(row.icon)?, row.style) {
                     return false
                 }
             }
