@@ -1,0 +1,149 @@
+namespace oxi
+
+enum Msg {
+    Path(str), Target(str), Draft(str), Mode, Settings, Connect, Disconnect,
+    Tick(u64), Send(u64, u64), Cancel(u64, u64, str),
+    Choose(Review), Confirm(Review), Back, Details, Inventory, Reopen(u64, u64, str), Bot(u64, u64, str),
+    Project(str), Profile(str), Model(str), Title(str), Create(u64, u64), Output(u64, u64, str),
+}
+
+struct State {
+    input: Option<Msg> = .None,
+    client: botlib.client.Client = botlib.client.open(""),
+    online: bool = false,
+    changed: bool = true,
+    catalog: bool = false,
+    project: str = "",
+    profile: str = "",
+    model: str = "",
+    title: str = "",
+    path: str = "",
+    target: str = "",
+    bot: bool = true,
+    draft: str = "",
+    status: str = "Disconnected",
+    selection: u64 = 0,
+    settings: bool = true,
+    details: bool = false,
+    review: Option<Review> = .None,
+}
+
+fn writable(c: botlib.client.Client) -> bool {
+    c.live && c.exists && c.host.role == "operator" && c.inflight.is_empty() && c.unknown.is_empty()
+}
+
+fn fresh() -> str needs { std.sys.Random, std.sys.Clock } {
+    let id = std.Uuid.v7() ?? std.Uuid.nil()
+    if id == std.Uuid.nil() { "" } else { id.text() }
+}
+
+fn on(link: Mutex<botlib.local.Session>, mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
+    needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
+    match move msg {
+        .Path(value) => { s.path = move value; s.changed = true }
+        .Target(value) => { s.target = move value; s.changed = true }
+        .Draft(value) => s.draft = move value
+        .Mode => { s.bot = !s.bot; s.changed = true }
+        .Settings => s.settings = !s.settings
+        .Details => s.details = !s.details
+        .Back => s.review = .None
+        .Disconnect => disconnect(link, mut s, "Disconnected")
+        .Connect => {
+            if s.settings && s.catalog { s.catalog = false; s.changed = true }
+            connect(link, mut s, mut cmds)
+        }
+        .Inventory => {
+            if s.client.unknown.is_empty() && s.client.inflight.is_empty() {
+                if s.online { disconnect(link, mut s, "Disconnected") }
+                s.catalog = true
+                s.changed = true
+                connect(link, mut s, mut cmds)
+            }
+        }
+        .Reopen(selection, epoch, thread) => {
+            if s.selection == selection && s.client.reopen(epoch, thread) is .Some(next) {
+                disconnect(link, mut s, "Disconnected")
+                s.client = next.clone()
+                s.catalog = false
+                s.bot = false
+                s.target = move thread
+                s.draft = ""
+                reset_session(link, s.path)
+                connect(link, mut s, mut cmds)
+            }
+        }
+        .Bot(selection, epoch, name) => {
+            if s.selection == selection && s.client.epoch == epoch && s.client.live && s.catalog
+                && s.client.inflight.is_empty() && s.client.unknown.is_empty() {
+                disconnect(link, mut s, "Disconnected")
+                s.catalog = false
+                s.bot = true
+                s.target = move name
+                s.changed = true
+                connect(link, mut s, mut cmds)
+            }
+        }
+        .Project(value) => s.project = move value
+        .Profile(value) => s.profile = move value
+        .Model(value) => s.model = move value
+        .Title(value) => s.title = move value
+        .Create(selection, epoch) => {
+            if selection == s.selection {
+                let spec = botlib.client.Session { project: s.project.clone(), profile: s.profile.clone(),
+                    model: s.model.clone(), title: s.title.clone() }
+                let frame = s.client.create_session(epoch, fresh(), fresh(), spec)
+                transmit(link, mut s, frame)
+            }
+        }
+        .Output(selection, epoch, item) => {
+            if selection == s.selection {
+                let frame = s.client.item_output(epoch, item)
+                transmit(link, mut s, frame)
+            }
+        }
+        .Tick(selection) => {
+            if s.online && selection == s.selection {
+                tick(link, mut s)
+                if s.online { cmds.after(std.time.millis(40), .Tick(selection)) }
+            }
+        }
+        .Send(selection, epoch) => {
+            if s.selection == selection && !s.draft.trim().is_empty() {
+                let frame = s.client.send(epoch, fresh(), fresh(), fresh(), s.draft)
+                if !frame.is_empty() {
+                    transmit(link, mut s, frame)
+                    s.draft = ""
+                    cmds.focus(ui.key("root").child("composer").child("message"))
+                }
+            }
+        }
+        .Cancel(selection, epoch, turn) => {
+            if s.selection == selection {
+                let frame = s.client.cancel(epoch, fresh(), turn)
+                transmit(link, mut s, frame)
+            }
+        }
+        .Choose(review) => {
+            if review.selection == s.selection && review.epoch == s.client.epoch && writable(s.client) {
+                s.review = .Some(move review)
+            }
+        }
+        .Confirm(review) => {
+            if s.review is .Some(active) && active == review {
+                s.review = .None
+                let frame = confirm(mut s.client, s.selection, review, fresh())
+                transmit(link, mut s, frame)
+            }
+        }
+    }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost } {
+        let link = new_link()
+        let result = ui.run("Oxi", 980.0, 700.0, State {}, draw, |mut s, move msg, move cmds| on(link, mut s, move msg, move cmds))
+        shutdown(move link)
+        result
+    }
+}
