@@ -19,13 +19,13 @@ In the window titled **Botline**, choose **Explore offline**. Exit the read-only
 
 Use a trusted test host running botd protocol 1. The preview starts no server and never asks for a password or token. Choose a local socket, [pair a device](#pair-a-device) or [use file credentials](#use-existing-file-credentials).
 
-Connecting as an operator requests the full management inventory. The server must support `subscribe_management` on a paired operator connection. Observers can read public contacts and their permitted conversations. They cannot send commands or request management inventory in this client. Guest accounts are unsupported. Use only invitations issued for the supported roles.
+Connecting as an operator requests the full management inventory. For a paired operator, use the source daemon. The published bundle rejects `subscribe_management` with `unknown_method`. This desktop preview uses the regular shell subscription on a local socket. Observers can read public contacts and their permitted conversations. They cannot send commands or request management inventory in this client. Guest accounts are unsupported. Use only invitations issued for the supported roles.
 
-Choose **Local socket** on Linux or macOS for an absolute socket path. For example, use the resolved value of `$XDG_RUNTIME_DIR/botd/server.sock` on Linux. Shell variables and tildes are not expanded. Oxi checks the 0600 socket, its 0700 parent, ownership and ancestors. The local path must remain trusted for the entire session.
+Choose **Local socket** on Linux or macOS for an absolute socket path. Use the [socket path reported by your local client](../../README.md#open-a-local-conversation). Shell variables and tildes are not expanded. Oxi checks the 0600 socket, its 0700 parent, ownership and ancestors. The local path must remain trusted for the entire session.
 
 ### Pair a device
 
-1. Ask the host owner for a private, one-use observer or operator invitation. The owner needs a TCP listener and can use the [botd commands](https://botd.sh/commands) to issue an invitation. Ask for the `uri` privately. Do not share the invitation in chat, logs, screenshots or bug reports. Prefer an observer for read-only work.
+1. Ask the host owner for a private, one-use observer or operator invitation. The owner needs a TCP listener and can use the [source pairing command](https://botd.sh/commands#botd-pair) to issue an invitation. Ask for the `uri` privately. Do not share the invitation in chat, logs, screenshots or bug reports. Prefer an observer for read-only work.
 2. Choose **Pair device**, paste the complete `botd-pair://` link in the masked field and choose **Review**. Do not put the invitation in an environment variable or a command line. Clear the clipboard after pasting. Oxi requires a certificate fingerprint. Verify the full address, port and SHA-256 fingerprint with the owner over a trusted channel. The optional display name is ignored.
 3. Choose **Cancel** to discard the invitation without contacting the host, or **Pair and save** to use it. Keep the window open. Oxi checks the certificate and the host's pairing response, then stores the issued credential in macOS Keychain, Windows Credential Manager or Linux Secret Service. Unlock the system store if prompted. There is no automatic fallback to a file. Rune headless mode uses process memory.
 4. Check the granted role, then press **Connect**. To return later, choose **Saved host** and enter the same host and port. Oxi checks the pinned certificate, server name, log identity and role on reconnect. Treat any unexpected change as a reason to stop and consult the host owner.
@@ -45,7 +45,7 @@ Use a private file on your own machine. On Windows, restrict access to your user
 
 ## Work with a bot
 
-As an operator, choose a bot tab and type in its standing conversation. Press Return or **Send** once. Use the right pane to inspect tasks and open worker threads. **Back to chat** returns to the bot's standing conversation. Each tab remembers its worker thread while the same task still owns it. Switching tabs or threads keeps unsent drafts in memory for that connection. Disconnecting clears them. With more than five bots the tabs use the sidebar.
+As an operator, choose a bot tab and type in its standing conversation. Press Return or **Send** once. Use the right pane to inspect tasks and open worker threads. **Back to chat** returns to the bot's standing conversation. Each tab remembers its worker thread while the same task still owns it. Switching tabs or threads keeps unsent drafts in memory for that connection. Disconnecting clears them. Look in the sidebar when the tabs move there.
 
 | Action | macOS | Windows and Linux |
 |---|---|---|
