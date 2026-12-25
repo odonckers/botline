@@ -10,10 +10,10 @@
 #import "rows.h"
 #import "scene.h"
 #import "snapshot.h"
-static NSString *slot[27];
+static NSString *slot[29];
 #import "display.h"
 uint64_t oxi_put(uint64_t index, const uint8_t *bytes, uint64_t length) {
-    if (![NSThread isMainThread] || index >= 27 || (!bytes && length)) return 0;
+    if (![NSThread isMainThread] || index >= 29 || (!bytes && length)) return 0;
     @autoreleasepool {
         NSString *s = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
         if (!s) return 0;
@@ -137,7 +137,7 @@ static NSViewController *controller(NSView *v) {
     return b;
 }
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)bar {
-    return @[@"sidebar", NSToolbarFlexibleSpaceItemIdentifier, @"9",@"15",@"17",@"11"];
+    return @[@"sidebar", @"9",@"15",@"17",NSToolbarSidebarTrackingSeparatorItemIdentifier,NSToolbarFlexibleSpaceItemIdentifier,@"11"];
 }
 - (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)bar {
     return [self toolbarDefaultItemIdentifiers:bar];
@@ -250,7 +250,7 @@ static NSViewController *controller(NSView *v) {
     [railViews addObject:browse];
     NSStackView *side = column(railViews,12);
     NSSplitViewItem *sidebar = [NSSplitViewItem sidebarWithViewController:controller(side)];
-    sidebar.minimumThickness = 210;
+    sidebar.minimumThickness = 228;
     sidebar.maximumThickness = 280;
     sidebar.preferredThicknessFraction = 0.19;
     sidebar.canCollapse = YES;
@@ -312,7 +312,13 @@ static NSViewController *controller(NSView *v) {
                 symbolView(@"lock",r.text,20,NSColor.systemOrangeColor),label(slot[5],NSFontTextStyleHeadline),[NSView new]]];
             NSTextField *scope = label(slot[6],NSFontTextStyleBody);
             scope.font = [NSFont systemFontOfSize:MAX(14,scope.font.pointSize)];
-            NSStackView *request = column(@[title,scope,actions],16);
+            NSTextField *path = label(slot[27],NSFontTextStyleBody);
+            path.lineBreakMode = NSLineBreakByCharWrapping;
+            path.font = [NSFont monospacedSystemFontOfSize:MAX(13,path.font.pointSize) weight:NSFontWeightRegular];
+            NSTextField *reason = label(slot[28],NSFontTextStyleCallout);
+            reason.textColor = NSColor.secondaryLabelColor;
+            NSStackView *request = column(@[title,path,scope,reason,actions],16);
+            request.spacing = 9;
             request.wantsLayer = YES;
             request.layer.cornerRadius = 12;
             request.layer.borderWidth = 1;
@@ -356,6 +362,8 @@ static NSViewController *controller(NSView *v) {
         NSView *above = [NSView new], *below = [NSView new];
         NSTextField *title = label(slot[23],NSFontTextStyleTitle2);
         NSTextField *hint = label(slot[24],NSFontTextStyleBody);
+        title.font = [NSFont systemFontOfSize:MAX(19,title.font.pointSize) weight:NSFontWeightSemibold];
+        hint.textColor = NSColor.secondaryLabelColor;
         title.alignment = hint.alignment = NSTextAlignmentCenter;
         center = [NSStackView new];
         center.detachesHiddenViews = NO;
@@ -431,7 +439,11 @@ static NSViewController *controller(NSView *v) {
     if (empty) sidebar.collapsed = YES;
     [w center];
     [w makeKeyAndOrderFront:nil];
-    if (!empty) [self.split.splitView setPosition:MAX(210,NSWidth(w.frame)*0.19) ofDividerAtIndex:0];
+    if (!empty && !receivedDisplay) {
+        [doc layoutSubtreeIfNeeded];
+        [doc scrollPoint:NSMakePoint(0,MAX(0,NSHeight(doc.bounds)-NSHeight(scroll.contentView.bounds)))];
+    }
+    if (!empty) [self.split.splitView setPosition:MAX(236,NSWidth(w.frame)*0.19) ofDividerAtIndex:0];
     if (!empty) [w makeFirstResponder:tree];
     [NSApp activateIgnoringOtherApps:YES];
     if (option(@"--snapshot-dir")) {

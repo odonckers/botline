@@ -26,7 +26,7 @@ fn snapshot() -> bool needs { AppKit } {
     put(3, "Verify release") &&
     put(4, "1 of 3 checks complete") &&
     put(5, "Read CHANGELOG.md once?") &&
-    put(6, "Rowan requests one read of /workspace/oxi/CHANGELOG.md on Mac Studio · Hudson. The file contents would enter this conversation. No files would change. Denying blocks this read.") &&
+    put(6, "Rowan requests one read on Mac Studio · Hudson. The file contents would enter this conversation. No files would change. Denying blocks this read.") &&
     put(7, "Details") &&
     put(8, "Message Rowan · Draft only") &&
     put(9, "Activity") &&
@@ -44,6 +44,8 @@ fn snapshot() -> bool needs { AppKit } {
     put(23, "No machine selected") &&
     put(24, "Choose a verified machine to view its conversations.") &&
     put(25, "Browse machines") && put(26, "Machine name") &&
+    put(27, "/workspace/oxi/CHANGELOG.md") &&
+    put(28, "Preview only. Identity is simulated and decisions won’t be sent.") &&
     row(1, 1, 0, "Mac Studio · Hudson") &&
     row(2, 2, 1, "Oxi 1.0") &&
     row(3, 3, 2, "Verify release") &&

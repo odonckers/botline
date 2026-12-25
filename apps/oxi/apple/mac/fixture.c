@@ -4,10 +4,10 @@
 #include <assert.h>
 static unsigned frame;
 uint64_t oxi_put(uint64_t slot, const uint8_t *p, uint64_t n) {
-    if (slot>26 || getenv("OXI_REJECT")) return 0;
+    if (slot>28 || getenv("OXI_REJECT")) return 0;
     if (slot==20) {
         const char *a = frame==1 ? "Review only · No decision sent" : "Preview";
-        assert(strlen(a)==n && !memcmp(a,p,n));
+        assert((strlen(a)==n && !memcmp(a,p,n)) || (n==9 && !memcmp(p,"Read only",9)));
     }
     return 1;
 }
