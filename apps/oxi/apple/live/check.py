@@ -92,6 +92,8 @@ def exercise(stack, app, directory):
         thread = dict(id=THREAD, project=LOG, title="Release", requests=[request],
                       turns=[dict(id="u", state=dict(phase="running"))],
                       items=[dict(id="m", turn="u", content=dict(user_message=dict(text="Verify release")))])
+        if "--changes" in sys.argv:
+            thread["items"].append(dict(id=BOT, turn="u", content=dict(harness=dict(kind="tool", name="diff"))))
         if focused:
             last = "Token: synthetic" if sensitive else "Release checked"
             thread["items"].extend([
@@ -108,6 +110,54 @@ def exercise(stack, app, directory):
 
     a, b = listen("a"), listen("b")
     focused = "--conversations" in sys.argv
+    if "--changes" in sys.argv:
+        def empty():
+            assert view["display"]["changes"] == {"files": [], "truncated": False}
+
+        def capture(peer):
+            event("output", item=BOT)
+            request = read(peer)
+            assert request["body"]["method"] == "item_output"
+            assert request["body"]["item"] == BOT
+            return request["id"]
+
+        empty()
+        browse(a)
+        peer = conversation(a)
+        empty()
+        old = scope(view)
+        event("output", item=LOG)
+        quiet(peer)
+        call = capture(peer)
+        result = dict(kind="tool", is_error=False, output="--- a/file\n+++ b/file\n@@ -1 +1 @@\n-old\n+new\n")
+        send(peer, type="response", id=call, body=dict(kind="item_output", result=result))
+        event("tick")
+        file, = view["display"]["changes"]["files"]
+        assert file["path"] == "file" and file["added"] == file["removed"] == 1
+        assert file["lines"][-1]["text"] == "new"
+        assert "+new" not in json.dumps(view["conversations"])
+        call = capture(peer)
+        send(peer, type="event", subscription=1, previous=7, sequence=8,
+             body=dict(kind="thread", version=2, command="cmd", recorded_at=1, event=dict(type="interrupt_requested", turn="u")))
+        send(peer, type="response", id=call, body=dict(kind="item_output", result=result))
+        event("tick")
+        event("tick")
+        assert view["display"]["live"] and view["epoch"] != old["epoch"]
+        empty()
+        browse(b)
+        peer = conversation(b)
+        empty()
+        event("output", item=BOT, **old)
+        quiet(peer)
+        call = capture(peer)
+        send(peer, type="response", id=call, body=dict(kind="item_output", result=result))
+        event("tick")
+        assert view["display"]["changes"]["files"]
+        send(peer, type="error", code="unauthenticated", message="revoked")
+        event("tick")
+        assert not view["display"]["verified"]
+        empty()
+        return
     if focused:
         assert view["conversations"][0]["key"] == ""
     browse(a)

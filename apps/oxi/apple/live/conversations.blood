@@ -31,6 +31,7 @@ fn preview_line(items: Vec<botlib.client.Item>) -> str {
     for n in 0..items.len() {
         let item = items[items.len() - 1 - n]
         if item.kind != "user_message" && item.kind != "text" { continue }
+        if item.text.contains("@@ ") || item.text.contains("diff --git ") || item.text.contains("+++ ") { return "" }
         if item.text.trim().is_empty() { continue }
         let line = item.text.trim().split("\n")[0].trim()
         if line.is_empty() { continue }

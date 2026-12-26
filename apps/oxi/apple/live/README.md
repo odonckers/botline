@@ -66,3 +66,20 @@ Summaries stay in memory for the current route and clear on disconnect or revoca
 Use the existing scoped `bot` or `reopen` events. From a thread, Blood refreshes
 Sessions and rechecks the exact destination before opening it.
 Run `python3 check.py --conversations` after the fixture build.
+
+## Captured changes
+
+The stage adds #15 `0fa6c9f3` to display v1. Send a scoped `output` event with
+string `item` for an explicit command or tool inspection. Blood uses the existing
+botlib item_output request. Only the current correlated result can populate
+`display.changes`. No patch paths are opened. Without an inspection the files
+array is empty. The default Mac host does not yet emit this event.
+
+```sh
+./stage.sh fixture                 # includes the separate synthetic review test
+python3 check.py --changes         # compiled live bridge, synthetic Unix peer
+OXI_MAC=/absolute/path/to/mac ./package-mac.sh  # local Mac acceptance only
+```
+
+The override copies host.m and headers into staging. The package directory’s
+`host-source.txt` records the default pin or unpinned local path and staged hashes.

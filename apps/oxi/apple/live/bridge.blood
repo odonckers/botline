@@ -3,6 +3,7 @@ namespace oxi
 struct Live {
     state: State = State {},
     token: str = "",
+    output_binding: str = "",
     rows: Vec<Conversation> = [],
     destination: str = "",
 }
@@ -65,7 +66,14 @@ fn live_snapshot(live: Live) -> str needs { std.os.Libc } {
         h.option = active.option.clone()
     }
     let header = std.json.encode(h)
-    let projection = display(s.client, d)
+    // botlib exposes one correlated result. A reply may outlive the epoch
+    // that requested it, even when another thread uses the same item ID.
+    let captures: Vec<botlib.client.Output> = []
+    if same_display(s.client, d) && s.client.exists && live.output_binding == h.binding
+        && s.client.output.state == "ready" {
+        captures.push(s.client.output.clone())
+    }
+    let projection = display(s.client, d, captures)
     "${header[0..header.len - 1]},\"display\":${projection}}"
 }
 
@@ -84,7 +92,7 @@ fn matches_scope(s: State, d: DisplayScope, event: std.json.Value) -> bool {
         && echoed(event, "epoch", "${s.client.epoch}") && echoed(event, "binding", display_binding(s.client, d))
 }
 
-fn apply_live(link: Mutex<Vec<Route>>, mut s: State, mut token: str, event: std.json.Value)
+fn apply_live(link: Mutex<Vec<Route>>, mut s: State, mut token: str, mut output_binding: str, event: std.json.Value)
     needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
     let kind = botlib.text(event, "type")
     if kind == "tick" {
@@ -128,6 +136,23 @@ fn apply_live(link: Mutex<Vec<Route>>, mut s: State, mut token: str, event: std.
         return
     }
     if !display_writable(c, d) { return }
+    if kind == "output" && c.output.state != "pending" {
+        let id = botlib.text(event, "item")
+        let count: u64 = 0
+        for item in c.items {
+            if item.id == id {
+                if item.kind != "tool" && item.kind != "command" { return }
+                count += 1
+            }
+        }
+        if count != 1 { return }
+        let binding = display_binding(c, d)
+        step_live(link, mut s, .Output(s.selection, c.epoch, id.clone()))
+        if s.client.output.state == "pending" && s.client.output.item == id {
+            output_binding = move binding
+        }
+        return
+    }
     if kind == "draft" && botlib.field(event, "text").as_str() is .Some(text) {
         step_live(link, mut s, .Draft(s.selection, c.epoch, text.clone()))
     } else if kind == "send" && echoed(event, "text", draft(s)) {
@@ -173,7 +198,7 @@ fn dispatch_live(link: Mutex<Vec<Route>>, mut live: Live, event: std.json.Value)
         live.destination = move key
         step_live(link, mut live.state, .Inventory)
     } else {
-        apply_live(link, mut live.state, mut live.token, event)
+        apply_live(link, mut live.state, mut live.token, mut live.output_binding, event)
         if previous != live.state.selection { live.destination = "" }
     }
     let s = live.state
@@ -190,6 +215,8 @@ fn dispatch_live(link: Mutex<Vec<Route>>, mut live: Live, event: std.json.Value)
             live.destination = ""
         }
     }
+    if !live.state.client.live || previous != live.state.selection || epoch != live.state.client.epoch
+        || route != live.state.route { live.output_binding = "" }
     if live.state.review is .None { live.token = "" }
 }
 

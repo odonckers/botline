@@ -12,17 +12,28 @@ mkdir -p "$app/Contents/MacOS" "$res" "$icons" "$host"
 # Use the reviewed host and only change resource lookup in its staged copy.
 mac=56954a3880e2371d133ccea3118c256b3ece9cb3
 art=863963516b90dc4e3eb5eadc5fbf59f80e9f15ae
-for rev in "$mac" "$art"; do
-    if ! git cat-file -e "$rev^{commit}" 2>/dev/null; then git fetch origin "$rev"; fi
-done
-for file in $(git ls-tree --full-tree --name-only "$mac:apps/oxi/apple/mac"); do
-    case "$file" in
-        *.h|host.m) git show "$mac:apps/oxi/apple/mac/$file" > "$host/$file" ;;
-    esac
-done
+require_commit() {
+    if ! git cat-file -e "$1^{commit}" 2>/dev/null; then git fetch origin "$1"; fi
+}
+require_commit "$art"
+if [ -n "${OXI_MAC:-}" ]; then
+    local_host=$(cd "$OXI_MAC" && pwd -P)
+    cp "$local_host/host.m" "$local_host"/*.h "$host/"
+    printf 'Local test override (unpinned): %s\n' "$local_host" > "$root/host-source.txt"
+else
+    require_commit "$mac"
+    for file in $(git ls-tree --full-tree --name-only "$mac:apps/oxi/apple/mac"); do
+        case "$file" in
+            *.h|host.m) git show "$mac:apps/oxi/apple/mac/$file" > "$host/$file" ;;
+        esac
+    done
+    printf 'Pinned Mac host: %s\n' "$mac" > "$root/host-source.txt"
+fi
+cat "$root/host-source.txt" >&2
 sed 's/NSProcessInfo.processInfo.environment\[@"OXI_ART"\]/NSBundle.mainBundle.resourcePath/' "$host/scene.h" > "$root/scene.h"
 grep -Fq '[NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:filename]' "$root/scene.h"
 mv "$root/scene.h" "$host/scene.h"
+(cd "$host" && shasum -a 256 host.m ./*.h) >> "$root/host-source.txt"
 
 for file in Oxi.png header.png beacon-0.png beacon-1.png beacon-2.png beacon-3.png; do
     if [ -n "${OXI_ART:-}" ]; then

@@ -23,3 +23,14 @@ test "unverified initial scope is lossless and cannot expose an action" {
         assert botlib.field(projected, "actions").len() == 0
     }
 }
+
+test "changes synthetic review uses the shared projector without live authority" {
+    let sample = DisplaySnapshot {
+        selection: "0", epoch: "0", sequence: "0", version: "0", inflight: "", unknown: "", result: "", error: "",
+        title: "Synthetic review", items: [patch_item("command")],
+    }
+    sample.changes = changes(sample.items, [patch_output("command", patch_example())])
+    assert !sample.verified && !sample.writable && sample.actions.is_empty()
+    let snapshot = std.json.Value.parse(std.json.encode(sample)) ?? .Null
+    assert botlib.field(botlib.field(snapshot, "changes"), "files").len() == 2
+}

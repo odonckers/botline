@@ -19,7 +19,19 @@ require_commit() {
 display=72b5cc68187d72b24e966e5c749fec83b1172e30
 require_commit "$display"
 git show "$display:apps/oxi/apple/shared/display.blood" > "$stage/display.src"
-sed -e '/^fn display_confirm(/,/^}/d' -e '/^extern service DisplayHost/,$d' "$stage/display.src" > "$stage/display.blood"
+patches=0fa6c9f3ae499d952b6f891796a6fa44e1a575d3
+require_commit "$patches"
+git show "$patches:apps/oxi/apple/shared/changes.blood" > "$stage/changes.blood"
+sed -e '/^fn display_confirm(/,/^}/d' -e '/^extern service DisplayHost/,$d' \
+    -e '/^struct DisplaySnapshot {/a\
+    changes: Changes = Changes {},
+' -e 's/^fn display(c: botlib.client.Client, scope: DisplayScope)/fn display(c: botlib.client.Client, scope: DisplayScope, captures: Vec<botlib.client.Output>)/' \
+    -e '/^        v.items = c.items.clone()/a\
+        v.changes = changes(v.items, captures)
+' "$stage/display.src" > "$stage/display.blood"
+if [ "$1" != mac ]; then
+    git show "$patches:apps/oxi/apple/shared/test/changes_tests.blood" > "$stage/changes_tests.blood"
+fi
 
 source=fixture.c
 flags=''
