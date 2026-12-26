@@ -10,7 +10,7 @@ host="$root/mac"
 mkdir -p "$app/Contents/MacOS" "$res" "$icons" "$host"
 
 # Use the reviewed host and only change resource lookup in its staged copy.
-mac=ad0dd51a43f144789f927010eacb872b97f87766
+mac=c78007b740102ee0db66e4dc530f37d0f01292c1
 art=863963516b90dc4e3eb5eadc5fbf59f80e9f15ae
 require_commit() {
     if ! git cat-file -e "$1^{commit}" 2>/dev/null; then git fetch origin "$1"; fi

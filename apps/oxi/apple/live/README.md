@@ -16,7 +16,7 @@ An uncertain reply blocks switching and writes. Oxi never retries automatically.
 
 ## Build and checks
 
-The package uses `sh.botd.oxi.nativepreview`, #10 art and #14 host `ad0dd51a`.
+The package uses `sh.botd.oxi.nativepreview`, #10 art and #14 host `c78007b7`.
 The default build fetches missing pins from Git. For local testing only, set
 `OXI_MAC` to a compatible source directory. `host-source.txt` beside the app
 records the pin or unpinned path and staged hashes. Fixtures stay outside the app.
@@ -31,7 +31,7 @@ python3 check.py --changes
 ## Main-thread ABI
 
 The portable host implements [live.h](live.h). The Mac stage uses host
-`ad0dd51a` from Git or `OXI_MAC` pointing to a compatible source directory.
+`c78007b7` from Git or `OXI_MAC` pointing to a compatible source directory.
 Its Blood adapter calls `oxi_mac_receive` with NUL-terminated JSON and
 `oxi_mac_take` with a 65536-byte buffer. The mac-fixture test compiles against
 that host’s actual header. Both hosts copy synchronously.

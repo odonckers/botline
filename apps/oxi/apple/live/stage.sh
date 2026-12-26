@@ -41,7 +41,7 @@ if [ "$1" != mac ]; then
     cp live.h fixture.c live_tests.blood "$stage/"
 fi
 if [ "$1" != fixture ]; then
-    host=ad0dd51a43f144789f927010eacb872b97f87766
+    host=c78007b740102ee0db66e4dc530f37d0f01292c1
     if [ "$1" = mac-fixture ] || [ -z "${OXI_MAC:-}" ]; then require_commit "$host"; fi
     adapter=mac
     symbols='"oxi_mac_receive", "oxi_mac_take"'
