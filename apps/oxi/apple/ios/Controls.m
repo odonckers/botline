@@ -41,7 +41,7 @@ NSDictionary *navigationResult(NSDictionary *input) {
 }
 
 // UIKit handles typesetting and reflow. Blood supplies line roles and content.
-static UITableViewCell *codeLine(OxiLine *row) {
+static UITableViewCell *codeLine(OxiLine *row, BOOL large) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     NSArray *numbers = [row.note componentsSeparatedByString:@"|"];
@@ -60,24 +60,34 @@ static UITableViewCell *codeLine(OxiLine *row) {
     left.textColor = UIColor.secondaryLabelColor;
     [left setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [left setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    code.tag = 8126;
     code.text = row.label.length ? row.label : @" ";
-    // Preserve literal patch text, including hunk delimiters, at every type size.
-    UIScrollView *strip = [UIScrollView new];
-    strip.alwaysBounceVertical = NO;
-    code.translatesAutoresizingMaskIntoConstraints = NO;
-    [strip addSubview:code];
-    UILayoutGuide *content = strip.contentLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [code.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
-        [code.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-        [code.topAnchor constraintEqualToAnchor:content.topAnchor],
-        [code.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
-        [code.heightAnchor constraintEqualToAnchor:strip.frameLayoutGuide.heightAnchor]
-    ]];
-    [code setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [code setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:hunk ? @[strip] : @[left, strip]];
-    BOOL large = UIContentSizeCategoryIsAccessibilityCategory(cell.traitCollection.preferredContentSizeCategory);
+    UIView *source = code;
+    if (large) {
+        // Keep the gutter above the source. Wrap literal code, but break a
+        // hunk at range boundaries so the paired delimiters stay together.
+        code.numberOfLines = 0;
+        code.lineBreakMode = hunk ? NSLineBreakByWordWrapping : NSLineBreakByCharWrapping;
+        [code setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        [code setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+    } else {
+        UIScrollView *strip = [UIScrollView new];
+        strip.alwaysBounceVertical = NO;
+        code.translatesAutoresizingMaskIntoConstraints = NO;
+        [strip addSubview:code];
+        UILayoutGuide *content = strip.contentLayoutGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [code.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+            [code.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+            [code.topAnchor constraintEqualToAnchor:content.topAnchor],
+            [code.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+            [code.heightAnchor constraintEqualToAnchor:strip.frameLayoutGuide.heightAnchor]
+        ]];
+        [code setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [code setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+        source = strip;
+    }
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:hunk ? @[source] : @[left, source]];
     stack.axis = large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     stack.alignment = large ? UIStackViewAlignmentFill : UIStackViewAlignmentTop;
     stack.spacing = large ? 2 : 8;
@@ -94,8 +104,14 @@ static UITableViewCell *codeLine(OxiLine *row) {
     if (add || remove || hunk) cell.backgroundColor = [tint colorWithAlphaComponent:0.12];
     cell.separatorInset = UIEdgeInsetsMake(0, 10000, 0, 0);
     cell.accessibilityIdentifier = row.identifier;
-    cell.accessibilityLabel = [NSString stringWithFormat:@"%@ %@ %@", add ? @"Added" : remove ? @"Removed" :
-        hunk ? @"Hunk" : @"Context", gutter, code.text];
+    // One focus stop for the gutter and its source line.
+    cell.isAccessibilityElement = YES;
+    NSMutableArray *spoken = [NSMutableArray arrayWithObject:
+        add ? @"Added" : remove ? @"Removed" : hunk ? @"Hunk" : @"Context"];
+    if (old.length) [spoken addObject:[@"old line " stringByAppendingString:old]];
+    if (next.length) [spoken addObject:[@"new line " stringByAppendingString:next]];
+    [spoken addObject:code.text];
+    cell.accessibilityLabel = [spoken componentsJoinedByString:@", "];
     cell.accessibilityTraits = UIAccessibilityTraitStaticText;
     return cell;
 }
@@ -146,6 +162,8 @@ static UITableViewCell *sentMessage(OxiLine *row) {
     UIStackView *_composer;
     UITextView *_editor;
     UIButton *_done;
+    UILabel *_placeholder;
+    NSLayoutConstraint *_hintHeight;
 }
 
 - (instancetype)initWithStyle:(UITableViewStyle)style {
@@ -207,7 +225,18 @@ static UITableViewCell *sentMessage(OxiLine *row) {
     notice.textColor = UIColor.secondaryLabelColor;
     notice.numberOfLines = 0;
     _editor = [UITextView new];
+    _placeholder = [UILabel new];
+    _placeholder.tag = 8125;
+    _placeholder.text = @"Write a local draft";
+    _placeholder.textColor = UIColor.secondaryLabelColor;
+    _placeholder.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCallout];
+    _placeholder.adjustsFontForContentSizeCategory = YES;
+    _placeholder.numberOfLines = 0;
+    _placeholder.userInteractionEnabled = NO;
+    _placeholder.isAccessibilityElement = NO;
+    _placeholder.translatesAutoresizingMaskIntoConstraints = NO;
     _editor.accessibilityLabel = _footer;
+    _editor.accessibilityHint = _placeholder.text;
     _editor.accessibilityIdentifier = @"local-draft";
     _editor.tag = 8124;
     _editor.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
@@ -217,7 +246,19 @@ static UITableViewCell *sentMessage(OxiLine *row) {
     _editor.backgroundColor = UIColor.tertiarySystemFillColor;
     _editor.layer.cornerRadius = 12;
     _editor.textContainerInset = UIEdgeInsetsMake(8, 7, 8, 7);
-    [_editor.heightAnchor constraintEqualToConstant:ceil(MAX(50, _editor.font.lineHeight + 18))].active = YES;
+    [_editor addSubview:_placeholder];
+    UILayoutGuide *frame = _editor.frameLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [_placeholder.leadingAnchor constraintEqualToAnchor:frame.leadingAnchor constant:12],
+        [_placeholder.trailingAnchor constraintEqualToAnchor:frame.trailingAnchor constant:-12],
+        [_placeholder.centerYAnchor constraintEqualToAnchor:frame.centerYAnchor],
+        [_editor.heightAnchor constraintGreaterThanOrEqualToConstant:ceil(MAX(50, _editor.font.lineHeight + 18))]
+    ]];
+    _hintHeight = [_editor.heightAnchor constraintGreaterThanOrEqualToAnchor:_placeholder.heightAnchor constant:16];
+    _hintHeight.active = YES;
+    NSLayoutConstraint *compact = [_editor.heightAnchor constraintEqualToConstant:50];
+    compact.priority = UILayoutPriorityDefaultLow;
+    compact.active = YES;
     _done = [UIButton buttonWithType:UIButtonTypeSystem];
     [_done setImage:[UIImage systemImageNamed:@"keyboard.chevron.compact.down"] forState:UIControlStateNormal];
     _done.accessibilityLabel = @"Dismiss keyboard";
@@ -255,6 +296,8 @@ static UITableViewCell *sentMessage(OxiLine *row) {
 
 - (void)editingChanged:(NSNotification *)event {
     _done.hidden = [event.name isEqual:UITextViewTextDidEndEditingNotification];
+    _placeholder.hidden = !_done.hidden || _editor.text.length > 0;
+    _hintHeight.active = !_placeholder.hidden;
 }
 
 - (void)closeKeyboard { [_editor resignFirstResponder]; }
@@ -295,9 +338,16 @@ static UITableViewCell *sentMessage(OxiLine *row) {
     _tableView.dataSource = self;
     _tableView.delegate = self;
     [self.view addSubview:_tableView];
-    if (_draftKey.length) [self installComposer];
+    if (_draftKey.length) {
+        [self installComposer];
+        _tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    }
+    // Keep transcript and detail rows below the host subtitle. Detail tables
+    // retain UIKit's automatic bottom inset and grouped section spacing.
+    BOOL protectHeader = _composer || self.navigationItem.titleView != nil;
+    if (protectHeader) _tableView.clipsToBounds = YES;
     [NSLayoutConstraint activateConstraints:@[
-        [_tableView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [_tableView.topAnchor constraintEqualToAnchor:(protectHeader ? self.view.safeAreaLayoutGuide.topAnchor : self.view.topAnchor)],
         [_tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [_tableView.bottomAnchor constraintEqualToAnchor:(_composer ? _composer.topAnchor : self.view.bottomAnchor)
@@ -360,7 +410,7 @@ static UITableViewCell *sentMessage(OxiLine *row) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     OxiLine *line = _groups[path.section][path.row];
-    if (line.style >= 10) return codeLine(line);
+    if (line.style >= 10) return codeLine(line, UIContentSizeCategoryIsAccessibilityCategory(tableView.traitCollection.preferredContentSizeCategory));
     if (line.style == 2) return sentMessage(line);
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"line"];
     if (!cell) {
@@ -405,8 +455,14 @@ static UITableViewCell *sentMessage(OxiLine *row) {
     cell.contentConfiguration = content;
     cell.accessoryType = line.destination ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
     cell.selectionStyle = line.destination ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    cell.isAccessibilityElement = YES;
     cell.accessibilityIdentifier = line.identifier;
     cell.accessibilityLabel = line.note.length ? [NSString stringWithFormat:@"%@, %@", line.label, line.note] : line.label;
+    if ([line.identifier hasPrefix:@"counts-"]) {
+        // Speak signs even with VoiceOver punctuation disabled.
+        NSString *counts = [line.label stringByReplacingOccurrencesOfString:@"+" withString:@"Added "];
+        cell.accessibilityLabel = [counts stringByReplacingOccurrencesOfString:@"−" withString:@"removed "];
+    }
     cell.accessibilityHint = line.destination ? @"Opens details" : nil;
     cell.accessibilityTraits = line.destination ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
     return cell;

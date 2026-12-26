@@ -26,14 +26,29 @@ xcrun simctl bootstatus "$id" -b
 bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
 xcrun simctl install "$id" "$app"
 data=$(xcrun simctl get_app_container "$id" "$bundle" data)
+inspect() {
+    if [[ -d "$(xcode-select -p)/Applications/Simulator.app" ]]; then
+        open "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$id" || true
+    fi
+    echo "Select Oxi smoke $$ ($id) in Xcode Device Hub or Simulator. $1"
+    echo "Return to continue, or Ctrl-C to clean up."
+    read -r
+}
 capture() {
     local run=$1 scene=$2 name=$3 draft=${4:-0}
-    xcrun simctl launch --terminate-running-process "$id" "$bundle" -OxiRun "$run" -OxiSceneIndex "$scene" -OxiCaptureDraft "$draft"
+    xcrun simctl launch --terminate-running-process "$id" "$bundle" -OxiRun "$run" -OxiSceneIndex "$scene" -OxiCaptureDraft "$draft" -OxiDetailQA "${OXI_DETAIL_QA:-0}"
     for ((i=0; i<120; i++)); do
         if [[ -f "$data/tmp/mounted-$run" && $(cat "$data/tmp/mounted-$run") == ok ]]; then
             if [[ "$draft" == 1 && ! -s "$data/tmp/draft-$run" ]]; then
                 sleep 0.25
                 continue
+            fi
+            if [[ ${OXI_DETAIL_QA:-0} == 1 && ( $scene == 5 || $scene == 6 ) ]]; then
+                local report="$data/tmp/ax-$run"
+                if [[ ! -s "$report" ]]; then sleep 0.25; continue; fi
+                cp "$report" "$stage/$name-ax.txt"
+                cat "$report"
+                grep -qx PASS "$report" || exit 1
             fi
             sleep 1
             xcrun simctl io "$id" screenshot "$stage/$name.png"
@@ -46,6 +61,33 @@ capture() {
     exit 1
 }
 xcrun simctl ui "$id" appearance light
+if [[ ${OXI_FINAL_QA:-0} == 1 ]]; then
+    OXI_DETAIL_QA=1
+    capture 1 0 phone-light
+    capture 14 0 draft 1
+    echo "Draft capture state $(cat "$data/tmp/draft-14")"
+    if [[ ${OXI_INSPECT:-0} == 1 ]]; then
+        inspect "Check the title, local draft and keyboard while scrolling."
+        xcrun simctl io "$id" screenshot "$stage/keyboard-inspection.png"
+    fi
+    capture 8 5 request
+    xcrun simctl ui "$id" appearance dark
+    xcrun simctl ui "$id" content_size accessibility-extra-extra-extra-large
+    capture 13 6 changes-large
+    if [[ ${OXI_INSPECT:-0} == 1 ]]; then inspect "Check hunk markers and code wrapping."; fi
+    capture 10 3 machines-large
+    if [[ ${OXI_INSPECT:-0} == 1 ]]; then inspect "Check preview and checklist independently."; fi
+    echo "PASS focused iPhone frames $stage"
+    exit 0
+fi
+if [[ ${OXI_DETAIL_QA:-0} == 1 ]]; then
+    capture 11 6 changes-light
+    if [[ ${OXI_INSPECT:-0} == 1 ]]; then inspect "Check Changes focus order against $stage/changes-light-ax.txt"; fi
+    capture 8 5 request
+    if [[ ${OXI_INSPECT:-0} == 1 ]]; then inspect "Check Request focus order against $stage/request-ax.txt"; fi
+    echo "PASS mounted detail cells $stage"
+    exit 0
+fi
 capture 1 0 phone-light
 capture 11 6 changes-light
 # Give first-boot setup banners time to disappear.
@@ -60,10 +102,7 @@ else
     echo "Draft focused, software keyboard not shown. Keyboard evidence skipped." >&2
 fi
 if [[ ${OXI_INSPECT:-0} == 1 ]]; then
-    open -a Simulator --args -CurrentDeviceUDID "$id"
-    echo "Disposable Oxi smoke $$ ($id). Check scrolling and interactive keyboard dismissal."
-    echo "Return to capture the current screen and continue, or Ctrl-C to clean up."
-    read -r
+    inspect "Check scrolling and interactive keyboard dismissal."
     xcrun simctl io "$id" screenshot "$stage/inspection.png"
 fi
 capture 2 1 empty-light

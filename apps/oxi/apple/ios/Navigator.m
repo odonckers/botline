@@ -212,7 +212,9 @@ static NSString *summary(NSDictionary *row) {
     config.text = row[@"title"];
     config.textProperties.font = [UIFont preferredFontForTextStyle:task ? UIFontTextStyleSubheadline : UIFontTextStyleHeadline];
     config.textProperties.numberOfLines = 0;
-    config.secondaryText = summary(row);
+    BOOL compact = large && !task && [row[@"tasks"] count] && [row[@"preview"] length];
+    NSString *detail = compact ? row[@"status"] : summary(row);
+    config.secondaryText = detail;
     config.secondaryTextProperties.numberOfLines = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? 0 : 3;
     config.secondaryTextProperties.color = UIColor.secondaryLabelColor;
     config.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:task ? UIFontTextStyleFootnote : UIFontTextStyleSubheadline];
@@ -225,7 +227,7 @@ static NSString *summary(NSDictionary *row) {
         words.usesDefaultHyphenation = NO;
         NSDictionary *style = @{NSParagraphStyleAttributeName:words};
         config.attributedText = [[NSAttributedString alloc] initWithString:row[@"title"] attributes:style];
-        config.secondaryAttributedText = [[NSAttributedString alloc] initWithString:summary(row) ?: @"" attributes:style];
+        config.secondaryAttributedText = [[NSAttributedString alloc] initWithString:detail ?: @"" attributes:style];
     }
     if (task) {
         config.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(6, large ? 12 : 68, 6, 16);
@@ -249,22 +251,41 @@ static NSString *summary(NSDictionary *row) {
     if (disclosure) {
         UIListContentView *text = [[UIListContentView alloc] initWithConfiguration:config];
         text.isAccessibilityElement = YES;
-        text.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", row[@"title"], summary(row)];
+        text.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", row[@"title"], detail];
         text.accessibilityTraits = UIAccessibilityTraitButton | (selected ? UIAccessibilityTraitSelected : 0);
         cell.isAccessibilityElement = NO;
         UIView *v = cell.contentView;
-        text.translatesAutoresizingMaskIntoConstraints = disclosure.translatesAutoresizingMaskIntoConstraints = NO;
+        UIStackView *tools = [[UIStackView alloc] initWithArrangedSubviews:@[disclosure]];
+        tools.distribution = UIStackViewDistributionFillEqually;
+        if (compact) {
+            // Only reveal the existing Blood preview, never fetch or open a thread.
+            __weak OxiNavigator *owner = self;
+            NSDictionary *source = _model;
+            UIAction *show = [UIAction actionWithTitle:@"" image:[UIImage systemImageNamed:@"text.bubble"]
+                identifier:nil handler:^(UIAction *action) {
+                    OxiNavigator *page = owner;
+                    if (!page || page->_model != source || page.navigationController.topViewController != page) return;
+                    UIAlertController *preview = [UIAlertController alertControllerWithTitle:row[@"title"]
+                        message:row[@"preview"] preferredStyle:UIAlertControllerStyleAlert];
+                    [preview addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
+                    [page presentViewController:preview animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+                }];
+            UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:show];
+            button.accessibilityLabel = [@"Show preview, " stringByAppendingString:row[@"title"]];
+            [tools addArrangedSubview:button];
+        }
+        text.translatesAutoresizingMaskIntoConstraints = tools.translatesAutoresizingMaskIntoConstraints = NO;
         [v addSubview:text];
-        [v addSubview:disclosure];
+        [v addSubview:tools];
         [NSLayoutConstraint activateConstraints:@[
             [text.leadingAnchor constraintEqualToAnchor:v.leadingAnchor],
             [text.trailingAnchor constraintEqualToAnchor:v.trailingAnchor],
             [text.topAnchor constraintEqualToAnchor:v.topAnchor],
-            [text.bottomAnchor constraintEqualToAnchor:disclosure.topAnchor],
-            [disclosure.heightAnchor constraintGreaterThanOrEqualToConstant:44],
-            [disclosure.leadingAnchor constraintEqualToAnchor:v.leadingAnchor],
-            [disclosure.trailingAnchor constraintEqualToAnchor:v.trailingAnchor],
-            [disclosure.bottomAnchor constraintEqualToAnchor:v.bottomAnchor]
+            [text.bottomAnchor constraintEqualToAnchor:tools.topAnchor],
+            [tools.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+            [tools.leadingAnchor constraintEqualToAnchor:v.leadingAnchor],
+            [tools.trailingAnchor constraintEqualToAnchor:v.trailingAnchor],
+            [tools.bottomAnchor constraintEqualToAnchor:v.bottomAnchor]
         ]];
     } else {
         cell.contentConfiguration = config;

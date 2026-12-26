@@ -7,6 +7,7 @@
 #endif
 
 BOOL checkPage(OxiPage *page, NSDictionary *projection);
+void checkDetails(OxiPage *page, NSInteger mode, NSInteger run);
 @interface OxiScene : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
@@ -45,6 +46,8 @@ BOOL checkPage(OxiPage *page, NSDictionary *projection);
         NSInteger mode = [args integerForKey:@"OxiSceneIndex"];
         if ((mode == 1 || mode == 2) && !page.tableView.tableHeaderView) return;
         if (!page.tableView.visibleCells.count) return;
+        if ((mode == 5 || mode == 6) && [args boolForKey:@"OxiDetailQA"])
+            checkDetails(page, mode, [args integerForKey:@"OxiRun"]);
     }
     NSString *stamp = [NSString stringWithFormat:@"mounted-%ld", (long)[args integerForKey:@"OxiRun"]];
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:stamp];
