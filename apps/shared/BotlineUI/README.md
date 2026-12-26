@@ -1,22 +1,21 @@
-# BotlineUI
+<a id="botlineui"></a>
 
-One SwiftPM product for macOS 14+ and iOS 17+. From either app use the local package at `../shared/BotlineUI` and `import BotlineUI`. There are no external dependencies or app models.
+# Oxi shared Swift UI
 
-```swift
-BotlineContactRow(title: "Chief", subtitle: "Read only", selected: selected) {
-    Image(systemName: "person")
-}
-BotlineField("Server", helper: "Use a host and port.", error: issue, focused: editing) {
-    TextField("nas.example.com:7443", text: $server).focused($editing)
-}
-Button("Save", action: save).botlineButton(.primary, loading: saving)
-Button("Cancel", action: cancel).buttonStyle(BotlineButtonStyle(.quiet))
+Run the layout and interaction checks on macOS from `apps/shared/BotlineUI`.
+
+```sh
+swift test
 ```
 
-- Use `.icon` for quiet symbols and `.primaryIcon` for a single prominent action. Give symbol-only controls an accessible name. The loading modifier disables the real button and reserves its label size. Keep permission checks and other disabled conditions on the control.
-- List or NavigationLink owns selection. Provide a friendly name and a single authorized preview. Keep independent actions such as Save contact outside the combined row.
-- Apply `.botlineComposer(focused:)` to the controls around the input. The surface is opaque. Reduce Transparency and increased contrast strengthen its outline. Apply `.botlinePanel()` to content such as a recoverable error. Keep native Menu and inspector presentation.
-- A field wraps one native control. Supply `focused:` when the app already binds its own focus. Pass only sanitized error and helper text. The owner manages recovery, accessibility names on additional actions and sensitive diagnostics.
-- BotlineTheme defines 4, 8, 12 and 16 point spacing, a 12 point panel radius, a 20 point composer radius and platform target sizes. Use Apple semantic font styles and colors. Mac hover and press transitions respect Reduce Motion.
+Expect passing checks for composition, button size while loading, narrow contact rows, field errors and strong outlines. These tests do not run VoiceOver or change system preferences.
 
-Run `swift test` in this directory on macOS. Tests cover composition, target size during loading, the narrow contact and error field layout, and the strong outline decision. They do not run VoiceOver or change system preferences.
+## Use the package
+
+The Swift apps target macOS 14 and iOS 17 or later. Both reference the local SwiftPM product `BotlineUI` at `../shared/BotlineUI`. It has no external dependencies or app models. In a SwiftUI view, use `import BotlineUI`.
+
+- Style a button with `.botlineButton(.primary, loading: saving)`. Use `.icon` for quiet symbols and `.primaryIcon` for a single prominent action. Give symbol-only controls an accessible name. The loading modifier disables the real button and reserves its label size. Keep permission checks and other disabled conditions on the control.
+- Let `List` or `NavigationLink` own selection for `BotlineContactRow`. Provide a friendly name and a single authorized preview. Keep independent actions such as Save contact outside the combined row.
+- Apply `.botlineComposer(focused:)` to the controls around the input. The surface is opaque. Reduce Transparency and increased contrast strengthen its outline. Apply `.botlinePanel()` to content such as a recoverable error. Keep native Menu and inspector presentation.
+- `BotlineField` wraps one native control. Supply `focused:` when the app already binds its own focus. Pass only sanitized error and helper text. The owner manages recovery, accessibility names on additional actions and sensitive diagnostics.
+- `BotlineTheme` defines 4, 8, 12 and 16 point spacing, a 12 point panel radius, a 20 point composer radius and platform target sizes. Use Apple semantic font styles and colors. Mac hover and press transitions respect Reduce Motion.
