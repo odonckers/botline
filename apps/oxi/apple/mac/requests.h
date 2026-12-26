@@ -21,15 +21,35 @@ static NSView *requestCard(id owner, NSDictionary *pending) {
     BOOL fileRead = [field(details,@"action") isEqual:@"file_read"];
     if (fileRead || summary.length)
         [parts addObject:label(fileRead ? joined(@[@"Read file",summary]) : summary,NSFontTextStyleHeadline)];
-    if (!details.count && raw.length) [parts addObject:label(raw,NSFontTextStyleBody)];
+    // Only explicit display fields identify a requester or a content recipient.
+    // The connected machine receives the decision, not necessarily the file.
+    if (fileRead) {
+        NSMutableArray *missing = [NSMutableArray new];
+        for (NSArray *pair in @[@[@"requester",@"Requested by"],@[@"resolved_path",@"Resolved path"],
+                                 @[@"recipient",@"File contents go to"]]) {
+            NSString *value = field(details,pair[0]);
+            if (value.length) {
+                NSTextField *fact = label([NSString stringWithFormat:@"%@  ·  %@",pair[1],value],NSFontTextStyleBody);
+                if ([pair[0] isEqual:@"resolved_path"]) fact.lineBreakMode = NSLineBreakByCharWrapping;
+                [parts addObject:fact];
+            } else {
+                [missing addObject:@{@"requester":@"requester",@"resolved_path":@"resolved path",
+                    @"recipient":@"file recipient"}[pair[0]]];
+            }
+        }
+        if (missing.count) [parts addObject:label([@"Not provided — " stringByAppendingString:
+            [missing componentsJoinedByString:@", "]],NSFontTextStyleCallout)];
+    }
+    if (!details.count && raw.length) [parts addObject:label(@"Request details are in Technical evidence.",NSFontTextStyleBody)];
     if (!details[@"scope"] && !fileRead) [parts addObject:label(@"No separate scope supplied.",NSFontTextStyleBody)];
     // Descriptions can explain a choice but never supply a control or its ID.
-    NSMutableSet *rejectOnce = [NSMutableSet new];
+    NSMutableSet *rejectOnce = [NSMutableSet new], *allowOnce = [NSMutableSet new];
     BOOL additional = NO;
     NSArray *riskKeys = @[@"scope",@"warning",@"risk",@"consequence",@"reason",@"description",
         @"path",@"command",@"destination",@"permissions",@"duration",@"arguments",@"impact"];
     for (NSString *key in [details.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
         id value = details[key];
+        if (fileRead && [@[@"requester",@"resolved_path",@"recipient"] containsObject:key] && field(details,key).length) continue;
         if (([key isEqual:@"summary"] && [value isEqual:summary]) ||
             ([key isEqual:@"action"] && fileRead) ||
             ([key isEqual:@"kind"] && [value isEqual:@"approval"])) continue;
@@ -39,10 +59,13 @@ static NSView *requestCard(id owner, NSDictionary *pending) {
                 NSString *name = field(option,@"label");
                 for (NSString *attribute in option) {
                     if ([attribute isEqual:@"id"] || [attribute isEqual:@"label"]) continue;
-                    if (![riskKeys containsObject:attribute]) { additional = YES; continue; }
+                    if (![riskKeys containsObject:attribute] || ![option[attribute] isKindOfClass:NSString.class]) { additional = YES; continue; }
                     NSString *text = riskText(option[attribute]);
                     if ([attribute isEqual:@"description"]) {
-                        if ([name isEqual:@"Allow once"] && [text isEqual:@"allow_once"]) continue;
+                        if ([name isEqual:@"Allow once"] && [text isEqual:@"allow_once"]) {
+                            [allowOnce addObject:field(option,@"id")];
+                            continue;
+                        }
                         if ([name isEqual:@"Reject"] && [text isEqual:@"reject_once"]) {
                             [rejectOnce addObject:field(option,@"id")];
                             continue;
@@ -53,7 +76,7 @@ static NSView *requestCard(id owner, NSDictionary *pending) {
             }
             continue;
         }
-        if (![riskKeys containsObject:key] && ![@[@"action",@"kind",@"summary"] containsObject:key]) {
+        if (![value isKindOfClass:NSString.class] || (![riskKeys containsObject:key] && ![@[@"action",@"kind",@"summary"] containsObject:key])) {
             additional = YES;
             continue;
         }
@@ -73,7 +96,14 @@ static NSView *requestCard(id owner, NSDictionary *pending) {
         if (reviewing && (!current || ![choice isEqual:sessionView[@"option"]])) continue;
         NSString *standard = [NSString stringWithFormat:@"Send “%@” for “%@” to %@ on thread %@, turn %@. This answers the request once. Execution is not confirmed.",
             name,summary,displayV1[@"server"],displayV1[@"thread"],turn];
-        [effects addObject:[effect isEqual:standard] ? @"This answers the request once. Execution is not confirmed." :
+        BOOL reject = [name isEqual:@"Reject"] && [rejectOnce containsObject:choice];
+        BOOL allow = [name isEqual:@"Allow once"] && [allowOnce containsObject:choice];
+        if (fileRead && (allow || reject)) {
+            [effects addObject:allow ? @"Approval permits one read of this file." :
+                @"Rejection applies only to this request."];
+        }
+        [effects addObject:[effect isEqual:standard] ? [NSString stringWithFormat:
+            @"Your decision goes to %@ for this request only. Execution is not confirmed.",slot[0]] :
             [NSString stringWithFormat:@"%@ — %@",name,effect.length ? effect : @"Consequence not supplied."]];
         if (!sessionView) continue;
         NSDictionary *extra = @{@"request":request,@"option":choice};
@@ -81,8 +111,9 @@ static NSView *requestCard(id owner, NSDictionary *pending) {
             extra = @{@"request":request,@"option":choice,@"review":sessionView[@"review"]};
             [buttons addObject:eventButton(owner,@"Back",@"back",extra)];
         }
-        NSString *choiceTitle = [name isEqual:@"Reject"] && [rejectOnce containsObject:choice] ? @"Reject once" : name;
-        NSString *caption = [(current ? @"Confirm " : @"Review ") stringByAppendingString:choiceTitle];
+        NSString *caption = [(current ? @"Confirm " : @"Review ") stringByAppendingString:name];
+        if (reject) caption = current ? @"Confirm rejection" : @"Review rejection";
+        if (allow) caption = current ? @"Confirm one-time approval" : @"Review approval";
         NSButton *pick = eventButton(owner,caption,current ? @"confirm" : @"choose",extra);
         pick.enabled = writing();
         [buttons addObject:pick];

@@ -99,7 +99,10 @@ static NSViewController *controller(NSView *v) {
 @property(strong) NSTextView *draft;
 @property(strong) NSButton *send;
 @property(strong) NSScrollView *transcript;
-@property(strong) NSView *input, *destination;
+@property(strong) NSView *input, *destination, *welcome;
+@property(strong) NSButton *chooseMachine, *railBrowse;
+@property(strong) NSTextField *connectionError;
+- (void)updateWelcome;
 @property NSInteger inspectorTag;
 @property(strong) NSButton *connect;
 @property(strong) NSStackView *center;
@@ -201,7 +204,11 @@ static NSViewController *controller(NSView *v) {
     self.machine.hidden = i != 13;
     self.connect.hidden = !sessionView || i != 13;
     self.inspector.collapsed = NO;
-    if (i == 13) [self.window makeFirstResponder:self.machine];
+    if (i == 13) {
+        [self.window makeFirstResponder:self.machine];
+        if (self.status.stringValue.length)
+            NSAccessibilityPostNotification(self.status,NSAccessibilityValueChangedNotification);
+    }
     NSAccessibilityPostNotification(self.heading,NSAccessibilityValueChangedNotification);
 }
 - (void)emit:(OxiIntentButton *)button {
@@ -246,7 +253,26 @@ static NSViewController *controller(NSView *v) {
     if (self.inspector.collapsed) self.previous = self.window.firstResponder == self.draft ? self.draft : self.navigator.machine;
     [self wake:[sender tag]];
 }
+- (void)chooseDestination:(id)sender {
+    self.previous = self.chooseMachine;
+    [self inspect:13];
+}
+- (void)updateWelcome {
+    if (!sessionView) return;
+    BOOL landing = ![sessionView[@"online"] boolValue] && ![displayV1[@"exists"] boolValue] &&
+        ![displayV1[@"items"] count] && ![displayV1[@"streaming"] count] &&
+        ![displayV1[@"pending"] count] && ![displayV1[@"resolved"] count] &&
+        ![displayV1[@"unknown"] length] && ![displayV1[@"inflight"] length];
+    self.center.hidden = landing;
+    self.welcome.hidden = !landing;
+    self.navigator.landing = landing;
+    self.railBrowse.hidden = landing;
+    self.connectionError.stringValue = slot[20] ?: @"";
+    self.connectionError.hidden = !self.connectionError.stringValue.length;
+    [self.navigator scheduleRail];
+}
 - (void)focusDraft:(id)sender {
+    if (self.center.hidden) return;
     if (self.draft.window) [self.window makeFirstResponder:self.draft];
 }
 - (void)toggle:(id)sender { [self.split toggleSidebar:sender]; }
@@ -564,6 +590,7 @@ static NSViewController *controller(NSView *v) {
     NSScrollView *list = self.navigator.scroll;
     [list setAccessibilityLabel:@"Conversations"];
     NSButton *browse = [self button:13];
+    self.railBrowse = browse;
     browse.title = slot[25];
     [browse setAccessibilityLabel:slot[25]];
     LookoutArt *rail = [[LookoutArt alloc] initWithFrame:NSMakeRect(0,0,208,122)];
@@ -609,7 +636,9 @@ static NSViewController *controller(NSView *v) {
         f.lineBreakMode = NSLineBreakByTruncatingTail;
         f.selectable = NO;
     }
-    self.identity.textColor = NSColor.secondaryLabelColor;
+    self.identity.textColor = NSColor.labelColor;
+    self.taskTitle.textColor = NSColor.labelColor;
+    self.taskTitle.font = [NSFont systemFontOfSize:MAX(13,self.taskTitle.font.pointSize) weight:NSFontWeightSemibold];
     [self.trust setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSStackView *heading = [NSStackView stackViewWithViews:@[self.identity,
         symbolView(@"chevron.right",nil,9,NSColor.tertiaryLabelColor),self.taskTitle,self.trust]];
@@ -658,6 +687,33 @@ static NSViewController *controller(NSView *v) {
         [center.bottomAnchor constraintEqualToAnchor:paper.bottomAnchor],
         [center.leadingAnchor constraintEqualToAnchor:paper.leadingAnchor],
         [center.trailingAnchor constraintEqualToAnchor:paper.trailingAnchor]]];
+    if (sessionView) {
+        LookoutArt *scene = [[LookoutArt alloc] initWithFrame:NSMakeRect(0,0,312,183)];
+        self.chooseMachine = [NSButton buttonWithTitle:@"Choose Machine…" target:self action:@selector(chooseDestination:)];
+        self.chooseMachine.controlSize = NSControlSizeLarge;
+        self.chooseMachine.toolTip = @"Switch Machine (⌘K)";
+        self.connectionError = label(@"",NSFontTextStyleCallout);
+        self.connectionError.alignment = NSTextAlignmentCenter;
+        NSStackView *welcome = [NSStackView new];
+        welcome.orientation = NSUserInterfaceLayoutOrientationVertical;
+        welcome.alignment = NSLayoutAttributeCenterX;
+        welcome.spacing = 20;
+        welcome.translatesAutoresizingMaskIntoConstraints = NO;
+        [paper addSubview:welcome];
+        if (scene) {
+            [welcome addArrangedSubview:scene];
+            [scene.widthAnchor constraintEqualToConstant:312].active = YES;
+            [scene.heightAnchor constraintEqualToConstant:183].active = YES;
+        }
+        [welcome addArrangedSubview:self.chooseMachine];
+        [welcome addArrangedSubview:self.connectionError];
+        [NSLayoutConstraint activateConstraints:@[
+            [welcome.centerXAnchor constraintEqualToAnchor:paper.centerXAnchor],
+            [welcome.centerYAnchor constraintEqualToAnchor:paper.centerYAnchor],
+            [welcome.widthAnchor constraintLessThanOrEqualToAnchor:paper.widthAnchor constant:-48]]];
+        self.welcome = welcome;
+        [self updateWelcome];
+    }
     NSSplitViewItem *main = [NSSplitViewItem splitViewItemWithViewController:controller(paper)];
     main.minimumThickness = 410;
     main.holdingPriority = NSLayoutPriorityDefaultLow - 1;
@@ -665,7 +721,7 @@ static NSViewController *controller(NSView *v) {
 
     self.heading = label(slot[9],NSFontTextStyleHeadline);
     self.detail = label(slot[10],NSFontTextStyleBody);
-    self.status = label(@"",NSFontTextStyleCaption1);
+    self.status = label(@"",NSFontTextStyleCallout);
     self.machine = [NSTextField new];
     self.machine.placeholderString = slot[26];
     [self.machine setAccessibilityLabel:slot[26]];
@@ -747,7 +803,7 @@ static NSViewController *controller(NSView *v) {
         [self showChanges:nil];
     }
     if (!empty) [w makeFirstResponder:self.navigator.machine];
-    if (sessionView && ![sessionView[@"online"] boolValue]) [self inspect:13];
+    if (sessionView && self.center.hidden) [w makeFirstResponder:self.chooseMachine];
 #ifndef OXI_QA_CAPTURE
     [NSApp activateIgnoringOtherApps:YES];
 #endif

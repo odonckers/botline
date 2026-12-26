@@ -12,7 +12,17 @@ static void prepareLive(void) {
     slot[17] = @"New tab";
     slot[18] = @"New tabs unavailable";
     slot[19] = @"Machines";
-    slot[20] = displayV1[@"error"];
+    // A failed inventory can have a status before there is any display error.
+    // Rebuild the notice solely from this snapshot, never the last Browse click.
+    NSString *error = field(displayV1,@"error");
+    slot[20] = error;
+    if ([sessionView[@"online"] isEqual:@NO] && [sessionView[@"catalog"] isEqual:@YES] &&
+        field(sessionView,@"route").length) {
+        NSString *status = field(sessionView,@"status");
+        NSString *reason = [status isEqual:error] ? error : joined(@[status,error]);
+        slot[20] = [NSString stringWithFormat:@"%@\nCheck the socket path and try Browse again.",
+            reason.length ? reason : @"Disconnected"];
+    }
     slot[25] = @"Browse machines";
     slot[26] = @"Socket path";
     for (NSDictionary *bot in displayV1[@"bots"]) {
@@ -86,6 +96,7 @@ uint64_t oxi_mac_receive(const char *json) {
             [liveWindow.center insertArrangedSubview:scroll atIndex:0];
             [scroll.widthAnchor constraintEqualToAnchor:liveWindow.center.widthAnchor constant:-24].active = YES;
             liveWindow.transcript = scroll;
+            [liveWindow updateWelcome];
             [liveWindow.center layoutSubtreeIfNeeded];
             CGFloat bottom = MAX(0,NSHeight(scroll.documentView.bounds)-NSHeight(scroll.contentView.bounds));
             [scroll.documentView scrollPoint:NSMakePoint(0,follow ? bottom : MIN(y,bottom))];
@@ -94,7 +105,10 @@ uint64_t oxi_mac_receive(const char *json) {
                 [liveWindow.draft.inputContext discardMarkedText];
                 [liveWindow.draft.undoManager removeAllActions];
                 liveWindow.draft.string = @"";
-                liveWindow.inspector.collapsed = YES;
+                // Keep an already open picker available for an offline catalog.
+                // All other selection changes still dismiss the old inspector.
+                if (liveWindow.inspectorTag != 13 || ![s[@"online"] isEqual:@NO] ||
+                    ![s[@"catalog"] isEqual:@YES]) liveWindow.inspector.collapsed = YES;
             }
             if (!liveWindow.inspector.collapsed) [liveWindow inspect:liveWindow.inspectorTag];
         }

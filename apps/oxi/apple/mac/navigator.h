@@ -105,6 +105,7 @@ static CGFloat navScale(void) {
 @property NSInteger columns;
 @property BOOL preview;
 @property(weak) LookoutArt *rail;
+@property BOOL landing;
 @property(weak) NSStackView *sidebar;
 @property(strong) NSLayoutConstraint *aspect;
 - (void)scheduleRail;
@@ -158,7 +159,7 @@ static CGFloat navScale(void) {
     for (NSView *v in self.sidebar.arrangedSubviews)
         if (v != self.rail && v != self.scroll) available -= NSHeight(v.frame);
     CGFloat scene = MAX(0,NSWidth(self.sidebar.bounds)-24) * 61.0/104.0;
-    BOOL show = scene > 0 && available >= scene + MAX(280,NSHeight(self.scroll.documentView.frame));
+    BOOL show = !self.landing && scene > 0 && available >= scene + MAX(280,NSHeight(self.scroll.documentView.frame));
     if (show == self.aspect.active) return;
     self.aspect.active = show;
     self.rail.hidden = !show;
@@ -311,6 +312,7 @@ static CGFloat navScale(void) {
         NSData *key = pinKey(row,self.verified);
         if (key && keyed[key]) continue;
         NSString *bot = field(row,@"bot"), *thread = field(row,@"id");
+        if (!self.preview && !bot.length && !thread.length) continue;
         NSArray *route = bot.length ? @[@"bot",bot] : @[@"thread",thread];
         if ((bot.length || thread.length) && [seen containsObject:route]) continue;
         [seen addObject:route];

@@ -67,8 +67,17 @@ def run(app, path):
         frames[name] = [initial] if name == "empty" else [initial, view]
 
     capture("empty")
+    with socket.socket(socket.AF_UNIX) as closed:
+        closed.bind(path + ".closed")
+    for suffix in (".missing", ".closed"):
+        event("browse", path=path + suffix)
+        assert not view["online"] and view["catalog"] and view["route"] == path + suffix
+        assert view["status"] == "Cannot verify local socket" and not view["display"]["error"]
+        frames["empty"].append(view)
     event("browse", path=path)
     wait(lambda d: d["bots"])
+    assert view["online"] and view["route"] == path
+    frames["empty"].append(view)
     event("bot", id=BOT)
     wait(lambda d: len(d["actions"]) == 2)
     assert [i["kind"] for i in view["display"]["items"]] == ["user_message", "assistant_message", "tool", "text"]
