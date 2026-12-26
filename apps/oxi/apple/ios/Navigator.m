@@ -97,7 +97,7 @@ static NSString *summary(NSDictionary *row) {
     chip.baseForegroundColor = UIColor.labelColor;
     chip.baseBackgroundColor = UIColor.secondarySystemFillColor;
     chip.title = [_model[@"host"] stringByAppendingString:@"  ▾"];
-    chip.subtitle = _model[@"trust"];
+    self.navigationItem.prompt = _model[@"trust"];
     chip.image = [UIImage systemImageNamed:_model[@"icon"]];
     chip.imagePadding = 8;
     chip.contentInsets = NSDirectionalEdgeInsetsMake(2, 12, 2, 12);
@@ -190,7 +190,7 @@ static NSString *summary(NSDictionary *row) {
         b.accessibilityLabel = [NSString stringWithFormat:@"Pinned, %@, %@", row[@"title"], summary(row)];
         b.accessibilityHint = @"Touch and hold for options";
         if ([row[@"selected"] boolValue]) b.accessibilityTraits |= UIAccessibilityTraitSelected;
-        CGFloat width = MIN(230, [[UIFontMetrics defaultMetrics] scaledValueForValue:102]);
+        CGFloat width = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory) ? MAX(200, self.tableView.bounds.size.width - 40) : [[UIFontMetrics defaultMetrics] scaledValueForValue:102];
         [b.widthAnchor constraintEqualToConstant:width].active = YES;
         [stack addArrangedSubview:b];
     }
@@ -204,6 +204,10 @@ static NSString *summary(NSDictionary *row) {
     BOOL selected = [row[@"selected"] boolValue];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     UIListContentConfiguration *config = [UIListContentConfiguration cellConfiguration];
+    BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    config.textProperties.lineBreakMode = NSLineBreakByWordWrapping;
+    config.secondaryTextProperties.lineBreakMode = NSLineBreakByWordWrapping;
+    config.prefersSideBySideTextAndSecondaryText = NO;
     config.text = row[@"title"];
     config.textProperties.font = [UIFont preferredFontForTextStyle:task ? UIFontTextStyleSubheadline : UIFontTextStyleHeadline];
     config.textProperties.numberOfLines = 0;
@@ -213,12 +217,12 @@ static NSString *summary(NSDictionary *row) {
     config.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:task ? UIFontTextStyleFootnote : UIFontTextStyleSubheadline];
     config.textToSecondaryTextVerticalPadding = 3;
     if (task) {
-        config.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(6, 68, 6, 16);
+        config.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(6, large ? 12 : 68, 6, 16);
         config.image = [UIImage systemImageNamed:[row[@"status"] isEqual:@"completed"] ? @"checkmark.circle" : @"circle"];
         config.imageProperties.tintColor = UIColor.secondaryLabelColor;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else {
-        config.image = avatar(row[@"key"], 46);
+        config.image = large ? nil : avatar(row[@"key"], 46);
         config.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(12, 16, 12, 12);
         if ([row[@"tasks"] count]) {
             UIAction *toggle = [self disclosure:row];

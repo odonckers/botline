@@ -2,7 +2,7 @@ Package {
     name: "oxi"
     ffi: .Some { value: Ffi {
         symbols: ["oxi_navigate", "oxi_mount", "oxi_snapshot", "oxi_display_initial", "oxi_route", "showImage:frames:offset:duration:", "NSString", "stringWithUTF8String:", "setTitle:", "oxi_display_utf8",
-            "addText:note:identifier:section:destination:icon:style:", "setAction:destination:", "setFooter:", "title", "isEqualToString:"]
+            "addText:note:identifier:section:destination:icon:style:", "setAction:destination:", "setHost:access:draftKey:", "setFooter:", "title", "isEqualToString:"]
     } }
     deps: [
         Dep { name: "botlib", allow_ffi: true, source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "5b728f38171bedb7a7a38d5408e177248924e066", path: "blood" } }

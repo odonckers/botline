@@ -27,10 +27,14 @@ bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
 xcrun simctl install "$id" "$app"
 data=$(xcrun simctl get_app_container "$id" "$bundle" data)
 capture() {
-    local run=$1 scene=$2 name=$3
-    xcrun simctl launch --terminate-running-process "$id" "$bundle" -OxiRun "$run" -OxiSceneIndex "$scene"
+    local run=$1 scene=$2 name=$3 draft=${4:-0}
+    xcrun simctl launch --terminate-running-process "$id" "$bundle" -OxiRun "$run" -OxiSceneIndex "$scene" -OxiCaptureDraft "$draft"
     for ((i=0; i<120; i++)); do
         if [[ -f "$data/tmp/mounted-$run" && $(cat "$data/tmp/mounted-$run") == ok ]]; then
+            if [[ "$draft" == 1 && ! -s "$data/tmp/draft-$run" ]]; then
+                sleep 0.25
+                continue
+            fi
             sleep 1
             xcrun simctl io "$id" screenshot "$stage/$name.png"
             test -s "$stage/$name.png"
@@ -44,9 +48,17 @@ capture() {
 xcrun simctl ui "$id" appearance light
 capture 1 0 phone-light
 capture 11 6 changes-light
+# Give first-boot setup banners time to disappear.
+sleep 6
 capture 6 3 machines
 capture 7 4 activity
 capture 8 5 request
+capture 14 0 draft 1
+if [[ $(cat "$data/tmp/draft-14") == keyboard ]]; then
+    cp "$stage/draft.png" "$stage/draft-keyboard.png"
+else
+    echo "Draft focused, software keyboard not shown. Keyboard evidence skipped." >&2
+fi
 capture 2 1 empty-light
 xcrun simctl ui "$id" appearance dark
 capture 3 0 phone-dark

@@ -16,7 +16,7 @@ fn has_key(keys: Vec<str>, key: str) -> bool {
 fn phone_index(rows: Vec<Conversation>, verified: bool, pins: Vec<str>, expanded: str, selected: str,
         action: str, target: str) -> PhoneIndex {
     let out = PhoneIndex { host: "Mac Studio · Hudson", icon: "desktopcomputer",
-        trust: "Verified · Demo", expanded: expanded.clone(), selected: selected.clone() }
+        trust: ACCESS.clone(), expanded: expanded.clone(), selected: selected.clone() }
     let index: u64 = 0
     let matches: u64 = 0
     for i in 0..rows.len() {
@@ -31,7 +31,7 @@ fn phone_index(rows: Vec<Conversation>, verified: bool, pins: Vec<str>, expanded
         out.hostID = "laptop"
         out.host = "MacBook"
         out.icon = "laptopcomputer"
-        out.trust = "Offline · Demo"
+        out.trust = "Demo · Offline · Read only"
         out.expanded = ""
         out.selected = ""
         return move out

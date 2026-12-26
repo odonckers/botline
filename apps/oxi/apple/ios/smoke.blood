@@ -21,7 +21,7 @@ fn smoke(snapshot: str) -> Option<botlib.client.Client> {
 }
 
 fn fixture() -> str {
-    r#"{"type":"snapshot","subscription":1,"sequence":7,"body":{"kind":"thread","stream":{"id":"release","version":4,"thread":{"id":"release","title":"Verify release","turns":[{"id":"u","state":{"phase":"running"}}],"items":[{"id":"first","turn":"u","content":{"harness":{"kind":"assistant_message","text":"Which release should I check?"}}},{"id":"reply","turn":"u","content":{"user_message":{"text":"Verify the release. Do not publish anything."}}},{"id":"tag","turn":"u","content":{"harness":{"kind":"command","command":"git describe --tags"}},"outcome":{"status":"completed"}},{"id":"tests","turn":"u","content":{"harness":{"kind":"command","command":"Run tests"}}}],"requests":[{"id":"read","turn":"u","details":{"kind":"approval","summary":"Read CHANGELOG.md","options":[{"id":"allow_once","label":"Allow once"},{"id":"deny","label":"Deny"}]}}]}}}}"#
+    r#"{"type":"snapshot","subscription":1,"sequence":7,"body":{"kind":"thread","stream":{"id":"release","version":4,"thread":{"id":"release","title":"Verify release","turns":[{"id":"u","state":{"phase":"running"}}],"items":[{"id":"first","turn":"u","content":{"harness":{"kind":"assistant_message","text":"Which release should I check?"}}},{"id":"reply","turn":"u","content":{"user_message":{"text":"Verify the release. Do not publish anything."}}},{"id":"tag","turn":"u","content":{"harness":{"kind":"command","command":"git describe --tags"}},"outcome":{"status":"completed"}},{"id":"tests","turn":"u","content":{"harness":{"kind":"command","command":"Run tests"}}}],"requests":[{"id":"read","turn":"u","details":{"kind":"approval","summary":"Read CHANGELOG.md","requester":"Rowan","path":"/demo/release/CHANGELOG.md","consequence":"The agent could read the file contents.","options":[{"id":"allow_once","label":"Allow once"},{"id":"deny","label":"Deny"}]}}]}}}}"#
 }
 
 test "synthetic Oxi request is read only" {
@@ -38,7 +38,7 @@ test "phone keeps every event and closes stale routes" {
     }
     let .Some(p) = phone(c, THREAD) else { assert false; return }
     assert p.lines.len() == 203 && p.lines[1].note == "Message 0" && p.lines[200].note == "Message 199"
-    assert p.lines[201].route == DETAILS
+    assert p.lines[202].route == DETAILS
     assert phone(c, INERT) is .None
     c.lost()
     assert phone(c, DETAILS) is .None && phone(c, THREAD) is .None

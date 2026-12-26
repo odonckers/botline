@@ -18,9 +18,11 @@ fn patch_rows(mut page: Page, changes: std.json.Value, detail: bool) {
         let path = botlib.text(f, "path")
         let added = botlib.field(f, "added").as_u64() ?? 0
         let removed = botlib.field(f, "removed").as_u64() ?? 0
-        page.lines.push(Line { id: "patch-$i", text: path, note: "Changes   +$added   −$removed", icon: "doc.text",
+        page.lines.push(Line { id: "patch-$i", text: path, note: if detail { "" } else { "Changes   +$added   −$removed" }, icon: "doc.text",
+            group: detail || page.lines.is_empty(),
             route: if detail { INERT } else { PATCH } })
         if detail {
+            page.lines.push(Line { id: "counts-$i", text: "+$added   −$removed", group: false })
             let lines = botlib.field(f, "lines")
             for j in 0..lines.len() {
                 let line = lines.at(j) ?? .Null
@@ -40,11 +42,11 @@ fn patch_rows(mut page: Page, changes: std.json.Value, detail: bool) {
 
 test "touch patch preserves line numbers, signs and unavailable scope" {
     let .Some(thread) = preview(THREAD) else { assert false; return }
-    assert thread.lines[6].route == PATCH
+    assert thread.lines[5].route == PATCH
     let .Some(p) = preview(PATCH) else { assert false; return }
-    assert p.lines[1].note.contains("+4") && p.lines[2].style == 13
-    assert p.lines[4].style == 12 && p.lines[4].note == "9|"
-    assert p.lines[5].style == 11 && p.lines[5].note == "|9"
+    assert p.draft_key.is_empty() && p.lines[2].text.contains("+4") && p.lines[3].style == 13
+    assert p.lines[5].style == 12 && p.lines[5].note == "9|"
+    assert p.lines[6].style == 11 && p.lines[6].note == "|9"
     let empty = Page { title: "Changes" }
     patch_rows(mut empty, .Null, true)
     assert empty.lines.len() == 1 && empty.lines[0].route == INERT

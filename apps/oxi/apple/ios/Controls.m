@@ -61,9 +61,22 @@ static UITableViewCell *codeLine(OxiLine *row) {
     [left setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [left setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     code.text = row.label.length ? row.label : @" ";
-    code.lineBreakMode = NSLineBreakByCharWrapping;
-    code.numberOfLines = 0;
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:hunk ? @[code] : @[left, code]];
+    // Preserve literal patch text, including hunk delimiters, at every type size.
+    UIScrollView *strip = [UIScrollView new];
+    strip.alwaysBounceVertical = NO;
+    code.translatesAutoresizingMaskIntoConstraints = NO;
+    [strip addSubview:code];
+    UILayoutGuide *content = strip.contentLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [code.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
+        [code.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
+        [code.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [code.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+        [code.heightAnchor constraintEqualToAnchor:strip.frameLayoutGuide.heightAnchor]
+    ]];
+    [code setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [code setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:hunk ? @[strip] : @[left, strip]];
     BOOL large = UIContentSizeCategoryIsAccessibilityCategory(cell.traitCollection.preferredContentSizeCategory);
     stack.axis = large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     stack.alignment = large ? UIStackViewAlignmentFill : UIStackViewAlignmentTop;
@@ -129,6 +142,9 @@ static UITableViewCell *sentMessage(OxiLine *row) {
     uint64_t _action;
     OxiArtwork *_art;
     NSString *_footer;
+    NSString *_draftKey;
+    UIStackView *_composer;
+    UITextView *_editor;
 }
 
 + (instancetype)pageForRoute:(uint64_t)route {
@@ -148,8 +164,99 @@ static UITableViewCell *sentMessage(OxiLine *row) {
     _art = [[OxiArtwork alloc] initWithImageName:name frames:frames offset:x duration:ms];
 }
 
+- (void)setHost:(NSString *)name access:(NSString *)access draftKey:(NSString *)key {
+    self.navigationItem.prompt = access;
+    UILabel *title = [UILabel new], *host = [UILabel new];
+    title.text = self.title;
+    host.text = name;
+    title.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    host.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    host.textColor = UIColor.secondaryLabelColor;
+    title.textAlignment = host.textAlignment = NSTextAlignmentCenter;
+    UIStackView *heading = [[UIStackView alloc] initWithArrangedSubviews:@[title, host]];
+    heading.axis = UILayoutConstraintAxisVertical;
+    heading.isAccessibilityElement = YES;
+    heading.accessibilityTraits = UIAccessibilityTraitHeader;
+    heading.accessibilityLabel = [NSString stringWithFormat:@"%@, %@, %@", self.title, name, access];
+    if (title.font.lineHeight + host.font.lineHeight > 43) {
+        // Match compact system bar metrics and expose both lines to the large content viewer.
+        host.font = [UIFont systemFontOfSize:12];
+        title.font = [UIFont boldSystemFontOfSize:17];
+        heading.showsLargeContentViewer = YES;
+        heading.largeContentTitle = heading.accessibilityLabel;
+        [heading addInteraction:[[UILargeContentViewerInteraction alloc] initWithDelegate:nil]];
+    }
+    self.navigationItem.titleView = heading;
+    _draftKey = [key copy];
+}
+
+// The immutable Blood page owns one editor. No defaults, restoration or send path.
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (!_draftKey.length) return;
+    if (!_composer) {
+        UILabel *notice = [UILabel new];
+        notice.text = _footer;
+        notice.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        notice.adjustsFontForContentSizeCategory = YES;
+        notice.textColor = UIColor.secondaryLabelColor;
+        notice.numberOfLines = 0;
+        _editor = [UITextView new];
+        _editor.accessibilityLabel = _footer;
+        _editor.accessibilityIdentifier = @"local-draft";
+        _editor.tag = 8124;
+        _editor.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+        _editor.adjustsFontForContentSizeCategory = YES;
+        _editor.autocorrectionType = UITextAutocorrectionTypeNo;
+        _editor.spellCheckingType = UITextSpellCheckingTypeNo;
+        _editor.backgroundColor = UIColor.tertiarySystemFillColor;
+        _editor.layer.cornerRadius = 12;
+        _editor.textContainerInset = UIEdgeInsetsMake(8, 7, 8, 7);
+        [_editor.heightAnchor constraintEqualToConstant:ceil(MAX(50, _editor.font.lineHeight + 18))].active = YES;
+        UIToolbar *bar = [UIToolbar new];
+        bar.items = @[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],
+                      [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeKeyboard)]];
+        [bar sizeToFit];
+        _editor.inputAccessoryView = bar;
+        _composer = [[UIStackView alloc] initWithArrangedSubviews:@[notice, _editor]];
+        _composer.axis = UILayoutConstraintAxisVertical;
+        _composer.spacing = 6;
+        _composer.layoutMarginsRelativeArrangement = YES;
+        _composer.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(9, 12, 10, 12);
+        _composer.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+        _composer.layer.cornerRadius = 18;
+        _composer.layer.cornerCurve = kCACornerCurveContinuous;
+        _composer.layer.shadowOpacity = 0.10;
+        _composer.layer.shadowRadius = 8;
+        _composer.layer.shadowOffset = CGSizeMake(0, 2);
+        _composer.translatesAutoresizingMaskIntoConstraints = NO;
+        self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    }
+    UIView *container = self.navigationController.view;
+    if (_composer.superview == container) return;
+    [container addSubview:_composer];
+    [NSLayoutConstraint activateConstraints:@[
+        [_composer.leadingAnchor constraintEqualToAnchor:container.safeAreaLayoutGuide.leadingAnchor constant:12],
+        [_composer.trailingAnchor constraintEqualToAnchor:container.safeAreaLayoutGuide.trailingAnchor constant:-12],
+        [_composer.bottomAnchor constraintEqualToAnchor:container.keyboardLayoutGuide.topAnchor constant:-6]
+    ]];
+}
+
+- (void)closeKeyboard { [_editor resignFirstResponder]; }
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self closeKeyboard];
+    [_composer removeFromSuperview];
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    if (_composer.superview) {
+        CGFloat inset = ceil(_composer.bounds.size.height) + 14;
+        if (self.additionalSafeAreaInsets.bottom != inset)
+            self.additionalSafeAreaInsets = UIEdgeInsetsMake(0, 0, inset, 0);
+    }
     if (!_art) return;
     CGSize size = self.tableView.bounds.size;
     CGRect bounds = CGRectMake(0, 0, size.width, MIN(310, size.height * 0.5));
@@ -179,11 +286,11 @@ static UITableViewCell *sentMessage(OxiLine *row) {
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return section + 1 == _groups.count ? _footer : nil;
+    return !_draftKey.length && section + 1 == _groups.count ? _footer : nil;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForFooterInSection:(NSInteger)section {
-    return _footer && section + 1 == _groups.count ? UITableViewAutomaticDimension : 6;
+    return !_draftKey.length && _footer && section + 1 == _groups.count ? UITableViewAutomaticDimension : 6;
 }
 
 - (BOOL)addText:(NSString *)label note:(NSString *)note identifier:(NSString *)identifier
