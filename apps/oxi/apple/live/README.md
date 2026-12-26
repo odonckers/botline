@@ -4,7 +4,8 @@ On Apple silicon with Xcode and Blood 0.0.22, run `./package-mac.sh` here.
 Open the ad hoc signed `Oxi.app` printed on the last line. It starts disconnected.
 
 1. Run `botd status` for your running local daemon. Copy its absolute Unix socket path.
-2. Press ⌘K for Machines, paste the path and choose **Browse**. Open a conversation.
+2. Click **Choose Machine…** (⌘K), paste the path and click **Browse**.
+   If Browse fails, correct the path and retry. Open a conversation.
    Use only a trusted socket. Oxi checks the peer’s user ID. There is no remote pairing.
 3. Choose **Inspect output** on a command or tool, then ⇧⌘D for Changes.
    Opening Changes alone requests nothing. Only the current captured unified diff
@@ -15,7 +16,7 @@ An uncertain reply blocks switching and writes. Oxi never retries automatically.
 
 ## Build and checks
 
-The package uses `sh.botd.oxi.nativepreview`, #10 art and #14 host `a0f92158`.
+The package uses `sh.botd.oxi.nativepreview`, #10 art and #14 host `ad0dd51a`.
 The default build fetches missing pins from Git. For local testing only, set
 `OXI_MAC` to a compatible source directory. `host-source.txt` beside the app
 records the pin or unpinned path and staged hashes. Fixtures stay outside the app.
@@ -30,7 +31,7 @@ python3 check.py --changes
 ## Main-thread ABI
 
 The portable host implements [live.h](live.h). The Mac stage uses host
-`a0f92158` from Git or `OXI_MAC` pointing to a compatible source directory.
+`ad0dd51a` from Git or `OXI_MAC` pointing to a compatible source directory.
 Its Blood adapter calls `oxi_mac_receive` with NUL-terminated JSON and
 `oxi_mac_take` with a 65536-byte buffer. The mac-fixture test compiles against
 that host’s actual header. Both hosts copy synchronously.
