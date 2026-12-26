@@ -1,0 +1,12 @@
+namespace oxi
+
+extern service LiveHost {
+    fn present(json: [u8]) -> u64 = "oxi_live_present"
+    fn next(mut json: [u8]) -> u64 = "oxi_live_next"
+}
+
+fn publish_live(json: str) -> bool needs { LiveHost } {
+    let out = std.bytes.Bytes.new()
+    out.push_str(json)
+    LiveHost.present(out.view_of()) == 1
+}

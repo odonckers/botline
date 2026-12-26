@@ -1,0 +1,36 @@
+namespace oxi
+
+test "missing and stale event scopes do not open a route" {
+    provide { std.sys.Host, std.os.Libc } {
+        let link = new_link()
+        defer shutdown(move link)
+        let live = Live {}
+        dispatch_live(link, mut live, std.json.Value.parse(r#"{"type":"browse","path":"/unselected"}"#) ?? .Null)
+        dispatch_live(link, mut live, std.json.Value.parse(r#"{"type":"browse","selection":1,"epoch":0,"path":"/unselected"}"#) ?? .Null)
+        dispatch_live(link, mut live, std.json.Value.parse(r#"{"type":"browse","selection":0,"epoch":1,"path":"/unselected"}"#) ?? .Null)
+        assert live.state.path.is_empty() && live.state.selection == 0
+    }
+}
+
+test "unverified initial scope is lossless and cannot expose an action" {
+    provide { std.os.Libc } {
+        let live = Live { state: State { selection: std.u64.MAX } }
+        let snapshot = std.json.Value.parse(live_snapshot(live)) ?? .Null
+        assert echoed(snapshot, "selection", "18446744073709551615")
+        assert echoed(snapshot, "route", "") && echoed(snapshot, "review", "")
+        let projected = botlib.field(snapshot, "display")
+        assert !(botlib.field(projected, "verified").as_bool() ?? true)
+        assert botlib.field(projected, "actions").len() == 0
+    }
+}
+
+test "changes synthetic review uses the shared projector without live authority" {
+    let sample = DisplaySnapshot {
+        selection: "0", epoch: "0", sequence: "0", version: "0", inflight: "", unknown: "", result: "", error: "",
+        title: "Synthetic review", items: [patch_item("command")],
+    }
+    sample.changes = changes(sample.items, [patch_output("command", patch_example())])
+    assert !sample.verified && !sample.writable && sample.actions.is_empty()
+    let snapshot = std.json.Value.parse(std.json.encode(sample)) ?? .Null
+    assert botlib.field(botlib.field(snapshot, "changes"), "files").len() == 2
+}

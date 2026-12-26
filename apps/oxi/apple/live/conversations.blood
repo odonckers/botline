@@ -1,0 +1,137 @@
+namespace oxi
+
+@derive(std.Json) struct ConversationTask {
+    id: str,
+    title: str,
+    status: str,
+}
+
+@derive(std.Json) struct Conversation {
+    key: str = "",
+    id: str = "",
+    bot: str = "",
+    title: str = "",
+    preview: str = "",
+    status: str = "",
+    selected: bool = false,
+    tasks: Vec<ConversationTask> = [],
+}
+
+// Presentation identity only. Do not include names, text or connection counters.
+fn pin_key(d: DisplayScope, bot: str, thread: str) -> str {
+    if !d.verified || thread.is_empty() { return "" }
+    let parts: Vec<str> = [d.machine.clone(), d.peer.clone(), d.route.clone(),
+        d.server.clone(), d.log_id.clone(), bot.clone(), thread.clone()]
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(std.json.encode(parts))
+    std.enc.hex_32(std.hash.blake3(bytes.view_of()))
+}
+
+fn preview_line(items: Vec<botlib.client.Item>) -> str {
+    for n in 0..items.len() {
+        let item = items[items.len() - 1 - n]
+        if item.kind != "user_message" && item.kind != "assistant_message" && item.kind != "text" { continue }
+        if item.text.contains("@@ ") || item.text.contains("diff --git ") || item.text.contains("+++ ") { return "" }
+        if item.text.trim().is_empty() { continue }
+        let line = item.text.trim().split("\n")[0].trim()
+        if line.is_empty() { continue }
+        if line.len > 120 { return "" }
+        let lower = std.text.ascii_lower_str(line)
+        for marker in ["password", "secret", "token", "bearer", "key", "credential", "private",
+            "authorization", "sk-", "://", "/", "@", "=", "`", "{", "\r", "\t"] {
+            if lower.contains(marker) { return "" }
+        }
+        for word in line.split(" ") { if word.len > 32 { return "" } }
+        return line.clone()
+    }
+    ""
+}
+
+fn catalog_rows(c: botlib.client.Client, d: DisplayScope, previous: Vec<Conversation>) -> Vec<Conversation> {
+    let rows: Vec<Conversation> = []
+    for b in c.bots {
+        if b.standing_thread.is_empty() { continue }
+        rows.push(Conversation { key: pin_key(d, b.id, b.standing_thread), id: b.standing_thread.clone(),
+            bot: b.id.clone(), title: b.name.clone() })
+    }
+    for t in c.threads {
+        if t.bot.is_empty() && t.task.is_empty() {
+            rows.push(Conversation { key: pin_key(d, "", t.id), id: t.id.clone(),
+                title: t.title.clone(), status: t.status.clone() })
+        }
+    }
+    for row in mut rows {
+        for old in previous {
+            if row.key == old.key {
+                row.preview = old.preview.clone()
+                row.tasks = old.tasks.clone()
+                break
+            }
+        }
+    }
+    move rows
+}
+
+fn update_rows(mut live: Live, d: DisplayScope) {
+    let c = live.state.client
+    if live.state.catalog {
+        live.rows = catalog_rows(c, d, live.rows)
+        return
+    }
+    if !c.exists {
+        live.rows.clear()
+        return
+    }
+    let key = pin_key(d, c.contact.bot, c.thread)
+    if !key.is_empty() && live.rows.is_empty() {
+        live.rows.push(Conversation { key: key.clone(), id: c.thread.clone(), bot: c.contact.bot.clone() })
+    }
+    for row in mut live.rows {
+        row.selected = row.key == key
+        if !row.selected { continue }
+        row.preview = preview_line(c.items)
+        if !c.title.trim().is_empty() { row.title = c.title.clone() }
+        if !c.turns.is_empty() { row.status = c.turns[c.turns.len() - 1].phase.clone() }
+        row.tasks.clear()
+        if !row.bot.is_empty() {
+            for task in c.tasks {
+                row.tasks.push(ConversationTask { id: task.id.clone(), title: task.title.clone(), status: task.phase.clone() })
+            }
+        }
+    }
+}
+
+fn visible_rows(live: Live, d: DisplayScope) -> Vec<Conversation> {
+    if same_display(live.state.client, d) && !live.rows.is_empty() { return live.rows.clone() }
+    [Conversation { title: "Conversations unavailable", status: live.state.status.clone() }]
+}
+
+// A cached row permits only a return to Sessions. Revalidate against its fresh
+// snapshot before invoking the normal catalog handler. Never retain a client.
+fn recent_key(live: Live, event: std.json.Value) -> str needs { std.os.Libc } {
+    let kind = botlib.text(event, "type")
+    if kind != "reopen" && kind != "bot" { return "" }
+    let s = live.state
+    if s.catalog || !writable(s.client) { return "" }
+    let d = live_scope(s)
+    if !same_display(s.client, d) || !matches_scope(s, d, event) { return "" }
+    for row in live.rows {
+        if row.selected || row.key.is_empty() { continue }
+        if kind == "reopen" && row.bot.is_empty() && echoed(event, "thread", row.id) { return row.key.clone() }
+        if kind == "bot" && !row.bot.is_empty() && echoed(event, "id", row.bot) { return row.key.clone() }
+    }
+    ""
+}
+
+fn resume_recent(link: Mutex<Vec<Route>>, mut live: Live)
+    needs { std.os.Libc, std.sys.Clock, std.sys.Random } {
+    let key = std.mem.replace(mut live.destination, "")
+    for row in live.rows {
+        if row.key != key { continue }
+        let s = live.state
+        let msg = if row.bot.is_empty() { Msg.Reopen(s.selection, s.client.epoch, row.id.clone()) }
+            else { Msg.Bot(s.selection, s.client.epoch, row.bot.clone()) }
+        step_live(link, mut live.state, move msg)
+        return
+    }
+}
