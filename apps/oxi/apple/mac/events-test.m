@@ -24,6 +24,27 @@ int main(void) {
         checkOfflinePin();
         NSDictionary *s = @{@"binding":@"opaque · 🌲",@"route":@"a/b",@"selection":@"9007199254740993",
             @"epoch":@"18446744073709551615",@"request":@"r",@"option":@"opt",@"review":@"token"};
+        NSMutableDictionary *live = [s mutableCopy];
+        NSDictionary *tool = @{@"id":@"opaque-7",@"kind":@"tool"};
+        NSMutableDictionary *display = [@{@"verified":@YES,@"live":@YES,@"exists":@YES,
+            @"writable":@YES,@"items":@[tool]} mutableCopy];
+        live[@"display"] = display;
+        NSDictionary *request = @{@"item":@"opaque-7"};
+        NSData *capture = encodeIntent(live,@"output",request);
+        NSDictionary *decoded = [NSJSONSerialization JSONObjectWithData:capture options:0 error:NULL];
+        assert([decoded[@"type"] isEqual:@"output"] && [decoded[@"item"] isEqual:@"opaque-7"]);
+        assert(!decoded[@"text"] && !decoded[@"option"] && decoded.count == 6);
+        for (NSString *key in contextFor(live)) assert([decoded[key] isEqual:live[key]]);
+        assert(!encodeIntent(live,@"send",request));
+        assert(!encodeIntent(live,@"output",@{@"item":@"other"}));
+        display[@"items"] = @[tool,tool];
+        assert(!encodeIntent(live,@"output",request));
+        display[@"items"] = @[@{@"kind":@"text",@"id":@"opaque-7"}];
+        assert(!encodeIntent(live,@"output",request));
+        display[@"items"] = @[@{@"kind":@"command",@"id":@"opaque-7"}];
+        assert(encodeIntent(live,@"output",request));
+        display[@"verified"] = @NO;
+        assert(!encodeIntent(live,@"output",request));
         NSDictionary *choice = @{@"request":@"r",@"option":@"opt"};
         NSDictionary *confirmation = @{@"request":@"r",@"option":@"opt",@"review":@"token"};
         NSData *bytes = encodeIntent(s,@"confirm",confirmation);

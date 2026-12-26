@@ -97,6 +97,19 @@ static NSView *toolRow(NSString *text, NSString *symbol, NSColor *color, NSStrin
     return insetRow(group);
 }
 
+@interface OxiEditor : NSTextView
+@end
+@implementation OxiEditor
+- (void)drawRect:(NSRect)dirty {
+    [super drawRect:dirty];
+    if (self.string.length || self.hasMarkedText) return;
+    NSString *prompt = self.editable ? @"Message the agent…" : @"Read-only conversation";
+    [prompt drawAtPoint:NSMakePoint(self.textContainerInset.width + self.textContainer.lineFragmentPadding,
+        self.textContainerInset.height) withAttributes:@{NSFontAttributeName:self.font,
+        NSForegroundColorAttributeName:NSColor.placeholderTextColor}];
+}
+@end
+
 static NSView *composer(NSTextView *editor, NSButton *send, NSString *hint, id owner) {
     NSScrollView *scroll = [NSScrollView new];
     scroll.drawsBackground = NO;
@@ -105,7 +118,7 @@ static NSView *composer(NSTextView *editor, NSButton *send, NSString *hint, id o
     editor.richText = NO;
     editor.allowsUndo = YES;
     editor.drawsBackground = NO;
-    editor.font = [NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}];
+    editor.font = [NSFont systemFontOfSize:MAX(15,[NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}].pointSize)];
     editor.textContainerInset = NSMakeSize(3,4);
     editor.verticallyResizable = YES;
     editor.horizontallyResizable = NO;
@@ -131,15 +144,26 @@ static NSView *composer(NSTextView *editor, NSButton *send, NSString *hint, id o
     NSTextField *caption = label(hint,NSFontTextStyleCallout);
     caption.textColor = NSColor.secondaryLabelColor;
     caption.identifier = @"composerHint";
-    send.image = [send.image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:24 weight:NSFontWeightMedium]];
+    send.image = [send.image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:28 weight:NSFontWeightMedium]];
+    for (NSButton *control in @[context,shield,send]) {
+        if (control != send) control.image = [control.image imageWithSymbolConfiguration:
+            [NSImageSymbolConfiguration configurationWithPointSize:18 weight:NSFontWeightMedium]];
+        [control.widthAnchor constraintEqualToConstant:30].active = YES;
+        [control.heightAnchor constraintEqualToConstant:30].active = YES;
+    }
     NSStackView *input = [NSStackView stackViewWithViews:@[context,shield,caption,[NSView new],send]];
-    NSStackView *group = column(@[scroll,input],10);
+    NSStackView *group = column(@[scroll,input],8);
     group.spacing = 2;
     group.wantsLayer = YES;
     group.layer.cornerRadius = 16;
     group.layer.borderWidth = 1;
     group.layer.backgroundColor = [NSColor colorWithWhite:0.5 alpha:0.12].CGColor;
     group.layer.borderColor = [NSColor colorWithWhite:0.6 alpha:0.34].CGColor;
+    CALayer *edge = [CALayer layer];
+    edge.frame = CGRectMake(0,0,NSWidth(group.bounds),1);
+    edge.autoresizingMask = kCALayerWidthSizable;
+    edge.backgroundColor = [NSColor colorWithWhite:1 alpha:0.14].CGColor;
+    [group.layer addSublayer:edge];
     group.layer.shadowOpacity = 0.10;
     group.layer.shadowRadius = 6;
     group.layer.shadowOffset = CGSizeMake(0,-2);

@@ -62,6 +62,7 @@ uint64_t oxi_mac_receive(const char *json) {
                 return 1;
             }
         }
+        if (![liveWindow.panel.requestScope isEqual:contextFor(s)]) liveWindow.panel.requestScope = nil;
         sessionView = s;
         acceptedDraft = field(s,@"draft");
         displayV1 = s[@"display"];
@@ -82,7 +83,7 @@ uint64_t oxi_mac_receive(const char *json) {
             NSScrollView *scroll = [liveWindow conversation];
             [liveWindow.center removeArrangedSubview:oldScroll];
             [oldScroll removeFromSuperview];
-            [liveWindow.center insertArrangedSubview:scroll atIndex:1];
+            [liveWindow.center insertArrangedSubview:scroll atIndex:0];
             [scroll.widthAnchor constraintEqualToAnchor:liveWindow.center.widthAnchor constant:-24].active = YES;
             liveWindow.transcript = scroll;
             [liveWindow.center layoutSubtreeIfNeeded];
@@ -106,6 +107,7 @@ uint64_t oxi_mac_receive(const char *json) {
         }
         [liveWindow.draft setAccessibilityLabel:slot[8]];
         liveWindow.draft.editable = writing();
+        liveWindow.draft.needsDisplay = YES;
         liveWindow.send.enabled = writing() && liveWindow.draft.string.length > 0 &&
             [liveWindow.draft.string isEqual:s[@"draft"]];
         return 1;

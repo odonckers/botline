@@ -16,3 +16,5 @@ The snapshot envelope carries the owner’s binding, route, selection, epoch, re
 Click or press Return to open a conversation. Use the context menu or ⌥⌘P to pin or unpin. ⌘K opens Machines. Only opaque verified Blood keys persist. The preview uses separate in-memory pins.
 
 Run `./snapshot-diff.sh "$PWD/.build/diff-review"` for separate light and dark synthetic chat and patch PNGs. ⇧⌘D opens Changes. Unified, split, wrap and file disclosure operate on the supplied lines. Only verified live display.changes is shown outside the fixture. No file access, shell or Git queries. Turn and repository scopes, whitespace filtering, category metadata and session creation are unavailable in this projection.
+
+With #13 at 7db5405e, choose **Inspect output** on a committed command or tool to request captured evidence. Opening Changes alone sends nothing. “Requested” records the local request only. An empty projection cannot distinguish a pending reply from a missing patch. Select **Show diff** to reveal a file. The bridge has no new-thread event.

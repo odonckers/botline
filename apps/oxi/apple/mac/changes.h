@@ -60,6 +60,8 @@ static NSView *codeLine(NSDictionary *line, NSInteger side, BOOL wrap) {
 @property(strong) NSMutableIndexSet *folded;
 @property(strong) NSDictionary *patch;
 @property(copy) NSArray *outputs, *tasks;
+@property(copy) NSDictionary *requestScope;
+@property(strong) NSMutableArray<NSView *> *fileHeaders;
 - (void)refresh;
 @end
 @implementation OxiPatchPanel
@@ -71,10 +73,13 @@ static NSView *codeLine(NSDictionary *line, NSInteger side, BOOL wrap) {
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(update:)];
     _tabs.selectedSegment = 0;
     _tabs.segmentStyle = NSSegmentStyleRounded;
+    _tabs.selectedSegmentBezelColor = NSColor.controlAccentColor;
     [_tabs setAccessibilityLabel:@"Inspector"];
     NSButton *close = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close inspector"]
         target:owner action:@selector(closeInspector:)];
     close.bordered = NO;
+    close.toolTip = @"Close selected panel";
+    [close setAccessibilityLabel:close.toolTip];
     NSPopUpButton *more = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
     [more addItemsWithTitles:@[@"+",@"Changes",@"Outputs",@"Tasks",@"Terminal unavailable"]];
     more.menu.autoenablesItems = NO;
@@ -82,7 +87,7 @@ static NSView *codeLine(NSDictionary *line, NSInteger side, BOOL wrap) {
     more.target = self;
     more.action = @selector(pick:);
     [more setAccessibilityLabel:@"Open panel"];
-    NSStackView *bar = [NSStackView stackViewWithViews:@[_tabs,[NSView new],more,close]];
+    NSStackView *bar = [NSStackView stackViewWithViews:@[_tabs,close,[NSView new],more]];
     _mode = [NSSegmentedControl segmentedControlWithLabels:@[@"Unified",@"Split"] trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(update:)];
     _mode.selectedSegment = 0;
     _mode.controlSize = NSControlSizeSmall;
@@ -95,8 +100,8 @@ static NSView *codeLine(NSDictionary *line, NSInteger side, BOOL wrap) {
     scope.toolTip = @"Only captured tool output is available. No repository or branch data was supplied.";
     scope.controlSize = NSControlSizeSmall;
     NSStackView *format = [NSStackView stackViewWithViews:@[scope,[NSView new],_mode,_wrap]];
-    NSTextField *limits = label(@"Captured tools only. Turn and Git scopes are unavailable.",NSFontTextStyleCaption1);
-    limits.textColor = NSColor.secondaryLabelColor;
+    NSTextField *limits = label(@"Only captured tool output appears here. Turn and Git scopes aren’t available.",NSFontTextStyleBody);
+    limits.textColor = NSColor.labelColor;
     _options = column(@[format,limits],0);
     _options.spacing = 6;
     _scroll = [NSScrollView new];
@@ -118,13 +123,18 @@ static NSView *codeLine(NSDictionary *line, NSInteger side, BOOL wrap) {
     [self refresh];
 }
 - (void)refresh {
+    self.fileHeaders = [NSMutableArray new];
     NSMutableArray *rows = [NSMutableArray new];
     BOOL changes = self.tabs.selectedSegment == 0;
     self.options.hidden = !changes;
     BOOL wrap = !changes || self.wrap.state == NSControlStateValueOn;
     if (changes) {
         NSArray *files = patchFiles(self.patch);
-        if (!files.count) [rows addObject:label(@"No patch was supplied. Only changes captured in authorized tool output appear here.",NSFontTextStyleBody)];
+        if (!files.count) {
+            NSString *message = self.requestScope ? @"Output requested. No patch has been supplied for this selection." :
+                @"No captured changes. Choose Inspect output on a command or tool in the conversation.";
+            [rows addObject:label(message,NSFontTextStyleBody)];
+        }
         if ([self.patch[@"truncated"] isEqual:@YES]) [rows addObject:label(@"Partial patch · Output truncated",NSFontTextStyleHeadline)];
         NSInteger index = 0;
         for (NSDictionary *file in files) {
@@ -143,6 +153,7 @@ static NSView *codeLine(NSDictionary *line, NSInteger side, BOOL wrap) {
             minus.textColor = NSColor.systemRedColor;
             NSStackView *head = [NSStackView stackViewWithViews:@[button,path,[NSView new],plus,minus]];
             head.edgeInsets = NSEdgeInsetsMake(12,3,10,6);
+            [self.fileHeaders addObject:head];
             [rows addObject:head];
             if (folded) continue;
             for (id line in file[@"lines"]) {

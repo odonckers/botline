@@ -98,7 +98,8 @@ static void mountDisplay(void) {
             NSString *line = joined(@[kind,field(item,@"status")]);
             NSString *body = field(item,@"text");
             BOOL tool = [kind isEqual:@"command"] || [kind isEqual:@"tool"];
-            appendView(tool ? 5 : 4,nil,[NSString stringWithFormat:@"%@\n%@",line,body]);
+            PreviewRow *row = appendView(tool ? 5 : 4,nil,[NSString stringWithFormat:@"%@\n%@",line,body]);
+            if (tool && [key isEqual:@"items"]) row.outputID = field(item,@"id");
         }
     }
     for (NSDictionary *p in d[@"pending"]) {

@@ -75,7 +75,7 @@ static NSViewController *controller(NSView *v) {
 @property(strong) NSTextView *draft;
 @property(strong) NSButton *send;
 @property(strong) NSScrollView *transcript;
-@property(strong) NSView *input;
+@property(strong) NSView *input, *destination;
 @property NSInteger inspectorTag;
 @property(strong) NSButton *connect;
 @property(strong) NSStackView *center;
@@ -109,9 +109,10 @@ static NSViewController *controller(NSView *v) {
         return;
     }
     self.inspectorTag = 30;
-    NSDictionary *patch = [self patch];
+    NSDictionary *patch = [sender isKindOfClass:OxiIntentButton.class] ? nil : [self patch];
     if (![self.panel.patch isEqual:patch]) [self.panel.folded removeAllIndexes];
     self.panel.patch = patch;
+    if (patchFiles(patch).count) self.panel.requestScope = nil;
     NSMutableArray *outputs = [NSMutableArray new], *tasks = [NSMutableArray new];
     if (receivedDisplay && [displayV1[@"verified"] boolValue] && [displayV1[@"live"] boolValue]) {
         for (NSDictionary *item in displayV1[@"items"]) {
@@ -132,6 +133,16 @@ static NSViewController *controller(NSView *v) {
     self.panel.view.hidden = NO;
     if (NSWidth(self.window.frame)<1080) { NSSplitViewItem *leading = self.split.splitViewItems.firstObject; leading.collapsed = YES; }
     self.inspector.collapsed = NO;
+}
+- (void)revealFile:(NSButton *)sender {
+    if (sender.window != self.window || sender.tag < 0 || sender.tag >= patchFiles([self patch]).count) return;
+    [self.panel.folded removeIndex:sender.tag];
+    [self showChanges:sender];
+    [self.window.contentView layoutSubtreeIfNeeded];
+    NSView *doc = self.panel.scroll.documentView;
+    NSView *head = self.panel.fileHeaders[sender.tag];
+    [doc scrollPoint:NSMakePoint(0,NSMinY([doc convertRect:head.bounds fromView:head]))];
+    NSAccessibilityPostNotification(head,NSAccessibilityLayoutChangedNotification);
 }
 - (void)inspect:(NSInteger)i {
     if (i == 30) { [self showChanges:nil]; return; }
@@ -154,6 +165,13 @@ static NSViewController *controller(NSView *v) {
     NSAccessibilityPostNotification(self.heading,NSAccessibilityValueChangedNotification);
 }
 - (void)emit:(OxiIntentButton *)button {
+    if ([button.verb isEqual:@"output"]) {
+        if (button.source != sessionView || !writing() ||
+            !queueEvent(button.source,@"output",button.extras)) return;
+        self.panel.requestScope = contextFor(button.source);
+        [self showChanges:button];
+        return;
+    }
     if (queueEvent(button.source,button.verb,button.extras)) button.enabled = NO;
 }
 - (void)disconnect:(id)sender { queueEvent(sessionView,@"disconnect",@{}); }
@@ -199,7 +217,7 @@ static NSViewController *controller(NSView *v) {
     self.transcript = [self conversation];
     [self.center removeArrangedSubview:old];
     [old removeFromSuperview];
-    [self.center insertArrangedSubview:self.transcript atIndex:1];
+    [self.center insertArrangedSubview:self.transcript atIndex:0];
     [self.transcript.widthAnchor constraintEqualToAnchor:self.center.widthAnchor constant:-24].active = YES;
     self.draft.string = @"";
     self.inspector.collapsed = YES;
@@ -210,13 +228,27 @@ static NSViewController *controller(NSView *v) {
     return b;
 }
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)bar {
-    return @[@"sidebar", NSToolbarSidebarTrackingSeparatorItemIdentifier,@"9",@"15",NSToolbarFlexibleSpaceItemIdentifier,@"changes"];
+    return @[@"sidebar",@"compose",NSToolbarSidebarTrackingSeparatorItemIdentifier,@"destination",NSToolbarFlexibleSpaceItemIdentifier,@"9",@"15",@"changes"];
 }
 - (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)bar {
     return [self toolbarDefaultItemIdentifiers:bar];
 }
 - (NSToolbarItem *)toolbar:(NSToolbar *)bar itemForItemIdentifier:(NSString *)key willBeInsertedIntoToolbar:(BOOL)flag {
     NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:key];
+    if ([key isEqual:@"destination"]) {
+        item.label = @"Conversation and destination";
+        item.view = self.destination;
+        item.visibilityPriority = NSToolbarItemVisibilityPriorityHigh;
+        return item;
+    }
+    if ([key isEqual:@"compose"]) {
+        item.label = @"New Thread";
+        item.image = [NSImage imageWithSystemSymbolName:@"square.and.pencil" accessibilityDescription:item.label];
+        item.toolTip = @"New Thread is unavailable on this connection";
+        item.autovalidates = NO;
+        item.enabled = NO;
+        return item;
+    }
     if ([key isEqual:@"changes"]) {
         item.label = @"Changes and outputs";
         item.toolTip = @"Changes (⇧⌘D)";
@@ -362,6 +394,12 @@ static NSViewController *controller(NSView *v) {
             }
             NSString *summary = receivedDisplay && detail.length ? [r.text componentsSeparatedByString:@"\n"].firstObject : r.text;
             [stream addObject:toolRow(summary,symbol,color,detail)];
+            if (r.outputID.length && inspectable(sessionView,r.outputID)) {
+                NSButton *capture = eventButton(self,@"Inspect output",@"output",@{@"item":r.outputID});
+                capture.toolTip = @"Request captured output from this session";
+                [capture setAccessibilityLabel:[@"Inspect output for " stringByAppendingString:summary]];
+                [stream addObject:insetRow([NSStackView stackViewWithViews:@[capture,[NSView new]]])];
+            }
             NSBox *line = [NSBox new];
             line.boxType = NSBoxSeparator;
             [stream addObject:insetRow(line)];
@@ -412,16 +450,28 @@ static NSViewController *controller(NSView *v) {
             if ([displayV1[key] length]) [stream addObject:label(joined(@[key,displayV1[key]]),NSFontTextStyleBody)];
         }
     }
+    if (!stream.count && writing() && [displayV1[@"exists"] boolValue]) {
+        NSTextField *prompt = label(@"What would you like to work on?",NSFontTextStyleTitle2);
+        prompt.alignment = NSTextAlignmentCenter;
+        [stream addObject:space(86)];
+        [stream addObject:prompt];
+    }
+    NSInteger fileIndex = 0;
     for (NSDictionary *file in patchFiles([self patch])) {
-        NSButton *open = [NSButton buttonWithTitle:@"Changes" target:self action:@selector(showChanges:)];
+        NSButton *open = [NSButton buttonWithTitle:@"Show diff" target:self action:@selector(revealFile:)];
+        open.tag = fileIndex++;
+        [open setAccessibilityLabel:[@"Show changes in " stringByAppendingString:file[@"path"]]];
         open.image = [NSImage imageWithSystemSymbolName:@"chevron.left.forwardslash.chevron.right" accessibilityDescription:nil];
         open.imagePosition = NSImageLeading;
         open.bezelStyle = NSBezelStyleRounded;
         NSString *count = [NSString stringWithFormat:@"+%@  −%@",file[@"added"],file[@"removed"]];
         NSTextField *path = label(file[@"path"],NSFontTextStyleCallout);
         path.lineBreakMode = NSLineBreakByCharWrapping;
-        NSStackView *summary = [NSStackView stackViewWithViews:@[open,path,[NSView new],codeLabel(count)]];
-        summary.edgeInsets = NSEdgeInsetsMake(9,4,9,4);
+        NSStackView *summary = [NSStackView stackViewWithViews:@[path,codeLabel(count),open]];
+        summary.edgeInsets = NSEdgeInsetsMake(10,12,10,12);
+        summary.wantsLayer = YES;
+        summary.layer.backgroundColor = [NSColor colorWithWhite:0.5 alpha:0.11].CGColor;
+        summary.layer.cornerRadius = 10;
         [stream addObject:insetRow(summary)];
     }
     NSStackView *thread = column(stream,20);
@@ -453,6 +503,7 @@ static NSViewController *controller(NSView *v) {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     self.navigator = [OxiNavigator new];
     self.navigator.owner = self;
+    if (option(@"--empty") && !receivedDisplay) { slot[0] = @"Oxi"; slot[3] = @"No machine selected"; }
     if ([self diffExample]) slot[3] = field(self.navigator.demo,@"title");
     [self menus];
     BOOL empty = option(@"--empty") || (receivedDisplay && ordered.count <= 3 && ![displayV1[@"exists"] boolValue]);
@@ -489,7 +540,7 @@ static NSViewController *controller(NSView *v) {
     NSScrollView *scroll = [self conversation];
     self.transcript = scroll;
     NSView *doc = scroll.documentView;
-    self.draft = [[NSTextView alloc] initWithFrame:NSMakeRect(0,0,300,48)];
+    self.draft = [[OxiEditor alloc] initWithFrame:NSMakeRect(0,0,300,48)];
     self.draft.editable = !receivedDisplay || writing();
     self.draft.delegate = self;
     self.send = [NSButton buttonWithTitle:@"Send" target:nil action:NULL];
@@ -502,12 +553,19 @@ static NSViewController *controller(NSView *v) {
     self.identity.lineBreakMode = NSLineBreakByCharWrapping;
     self.trust.lineBreakMode = NSLineBreakByCharWrapping;
     self.trust.textColor = NSColor.secondaryLabelColor;
-    NSStackView *context = [NSStackView stackViewWithViews:@[self.taskTitle,
-        symbolView(@"desktopcomputer",nil,16,NSColor.secondaryLabelColor),self.identity,[NSView new]]];
-    context.spacing = 10;
-    NSStackView *header = column(@[context,self.trust],0);
-    header.spacing = 4;
-    NSStackView *center = column(@[header,scroll,input],12);
+    for (NSTextField *f in @[self.taskTitle,self.identity,self.trust]) {
+        f.maximumNumberOfLines = 1;
+        f.lineBreakMode = NSLineBreakByTruncatingTail;
+        f.selectable = NO;
+    }
+    self.identity.textColor = NSColor.secondaryLabelColor;
+    [self.trust setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSStackView *heading = [NSStackView stackViewWithViews:@[self.identity,
+        symbolView(@"chevron.right",nil,9,NSColor.tertiaryLabelColor),self.taskTitle,self.trust]];
+    heading.spacing = 8;
+    [heading.widthAnchor constraintLessThanOrEqualToConstant:460].active = YES;
+    self.destination = heading;
+    NSStackView *center = column(@[scroll,input],12);
     self.input = input;
     self.center = center;
     if (empty && !sessionView) {
@@ -607,6 +665,7 @@ static NSViewController *controller(NSView *v) {
     NSRect visible = NSScreen.mainScreen.visibleFrame;
     [w setFrame:NSMakeRect(0,0,MIN(option(@"--compact") ? 920 : [self diffExample] ? 1640 : 1360,visible.size.width-48),MIN(option(@"--compact") ? 650 : 880,visible.size.height-48)) display:NO];
     w.title = @"Oxi";
+    w.titleVisibility = NSWindowTitleHidden;
     w.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
     w.titlebarAppearsTransparent = YES;
     NSToolbar *bar = [[NSToolbar alloc] initWithIdentifier:@"Oxi"];
