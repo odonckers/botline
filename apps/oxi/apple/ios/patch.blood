@@ -1,0 +1,53 @@
+namespace oxi
+
+const PATCH: u64 = 7
+
+// Simulator evidence only. This is the optional display.changes payload, never a disk path to open.
+fn demo_patch() -> std.json.Value {
+    std.json.decode<std.json.Value>(r#"{"files":[{"path":"site/styles/release.css","added":4,"removed":2,"lines":[{"kind":"hunk","old":"","new":"","text":"@@ -8,4 +8,5 @@"},{"kind":"context","old":"8","new":"8","text":".release {"},{"kind":"remove","old":"9","new":"","text":"  width: 680px;"},{"kind":"add","old":"","new":"9","text":"  max-width: 680px;"},{"kind":"add","old":"","new":"10","text":"  margin-inline: auto;"},{"kind":"context","old":"10","new":"11","text":"  padding: 1rem;"},{"kind":"context","old":"11","new":"12","text":"}"},{"kind":"hunk","old":"","new":"","text":"@@ -21,3 +22,4 @@"},{"kind":"context","old":"21","new":"22","text":".release pre {"},{"kind":"remove","old":"22","new":"","text":"  white-space: pre;"},{"kind":"add","old":"","new":"23","text":"  white-space: pre-wrap;"},{"kind":"add","old":"","new":"24","text":"  overflow-wrap: anywhere;"},{"kind":"context","old":"23","new":"25","text":"}"}]}],"truncated":false}"#) ?? .Null
+}
+
+fn patch_rows(mut page: Page, changes: std.json.Value, detail: bool) {
+    let files = botlib.field(changes, "files")
+    if !files.is_array() || files.len() == 0 {
+        if detail { page.lines.push(Line { id: "missing", text: "No patch supplied" }) }
+        return
+    }
+    for i in 0..files.len() {
+        let f = files.at(i) ?? .Null
+        let path = botlib.text(f, "path")
+        let added = botlib.field(f, "added").as_u64() ?? 0
+        let removed = botlib.field(f, "removed").as_u64() ?? 0
+        page.lines.push(Line { id: "patch-$i", text: path, note: if detail { "" } else { "Changes   +$added   −$removed" }, icon: "doc.text",
+            group: detail || page.lines.is_empty(),
+            route: if detail { INERT } else { PATCH } })
+        if detail {
+            page.lines.push(Line { id: "counts-$i", text: "+$added   −$removed", group: false })
+            let lines = botlib.field(f, "lines")
+            for j in 0..lines.len() {
+                let line = lines.at(j) ?? .Null
+                let kind = botlib.text(line, "kind")
+                let style: u64 = match kind { "add" => 11, "remove" => 12, "hunk" => 13, _ => 10 }
+                let old = botlib.text(line, "old")
+                let new = botlib.text(line, "new")
+                page.lines.push(Line { id: "diff-${i}-$j", text: botlib.text(line, "text"),
+                    note: "${old}|${new}", group: false, style: style })
+            }
+        }
+    }
+    if botlib.field(changes, "truncated").as_bool() == .Some(true) {
+        page.lines.push(Line { id: "truncated", text: "Partial patch", note: "Some lines were omitted." })
+    }
+}
+
+test "touch patch preserves line numbers, signs and unavailable scope" {
+    let .Some(thread) = preview(THREAD) else { assert false; return }
+    assert thread.lines[5].route == PATCH
+    let .Some(p) = preview(PATCH) else { assert false; return }
+    assert p.draft_key.is_empty() && p.lines[2].text.contains("+4") && p.lines[3].style == 13
+    assert p.lines[5].style == 12 && p.lines[5].note == "9|"
+    assert p.lines[6].style == 11 && p.lines[6].note == "|9"
+    let empty = Page { title: "Changes" }
+    patch_rows(mut empty, .Null, true)
+    assert empty.lines.len() == 1 && empty.lines[0].route == INERT
+}

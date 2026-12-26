@@ -8,32 +8,45 @@ priv extern service UIKit {
     @objc_class("NSString") fn string() -> Object
     @objc("stringWithUTF8String:") fn utf8(cls: Object, value: std.ffi.CStr) -> Object
     @objc("setTitle:") fn set_title(controller: Object, title: Object)
-    @objc("setView:") fn set_view(controller: Object, view: Object)
-    @objc("setText:") fn set_text(view: Object, text: Object)
-    @objc("setEditable:") fn editable(view: Object, value: bool)
-    @objc("setAdjustsFontForContentSizeCategory:") fn dynamic(view: Object, value: bool)
     @objc("title") fn title(controller: Object) -> Object
-    @objc("text") fn text(view: Object) -> Object
     @objc("isEqualToString:") fn equal(a: Object, b: Object) -> bool
+    @objc("addText:note:identifier:section:destination:icon:style:") fn add(controller: Object, text: Object, note: Object, id: Object, section: bool, destination: u64, icon: Object, style: u64) -> bool
+    @objc("showImage:frames:offset:duration:") fn image(controller: Object, name: Object, frames: Object, offset: u64, ms: u64)
+    @objc("setHost:access:draftKey:") fn host(controller: Object, host: Object, access: Object, key: Object)
+    @objc("setFooter:") fn footer(controller: Object, label: Object)
+    @objc("setAction:destination:") fn action(controller: Object, label: Object, destination: u64)
 }
 
-// Borrow both objects on UIKit's main thread for this call only.
+priv fn native(value: str) -> Object needs { UIKit, std.mem.Arena } fails { std.Malformed } {
+    UIKit.utf8(UIKit.string(), std.ffi.CStr.from_str(value)?)
+}
+
+// Only the simulator scene may supply a borrowed page controller.
 @export("oxi_mount")
-pub fn mount(controller_address: u64, view_address: u64) -> bool {
-    if controller_address == 0 || view_address == 0 { return false }
-    let controller = Object { raw: controller_address }
-    let view = Object { raw: view_address }
-    let .Some(screen) = smoke(fixture()) else { return false }
+pub fn mount(address: u64, route: u64) -> bool {
+    if address == 0 { return false }
+    let .Some(page) = preview(route) else { return false }
+    let controller = Object { raw: address }
     provide { UIKit, std.mem.Arena } {
         try {
-            let title = UIKit.utf8(UIKit.string(), std.ffi.CStr.from_str(screen.title)?)
-            let text = UIKit.utf8(UIKit.string(), std.ffi.CStr.from_str(screen.text)?)
+            let title = native(page.title)?
             UIKit.set_title(controller, title)
-            UIKit.editable(view, false)
-            UIKit.dynamic(view, true)
-            UIKit.set_text(view, text)
-            UIKit.set_view(controller, view)
-            UIKit.equal(UIKit.title(controller), title) && UIKit.equal(UIKit.text(view), text)
+            if page.artwork {
+                let frames = if page.beacon { "beacon-0 beacon-1 beacon-2 beacon-3 beacon-2 beacon-1" } else { "" }
+                UIKit.image(controller, native("Oxi")?, native(frames)?, 560, 750)
+            }
+            if !page.footer.is_empty() { UIKit.footer(controller, native(page.footer)?) }
+            if !page.action.is_empty() { UIKit.action(controller, native(page.action)?, page.destination) }
+            let first = true
+            for row in page.lines {
+                if first && (row.id == "context" || row.id == "machine" || (route == PATCH && row.id == "scope")) {
+                    UIKit.host(controller, native(row.text)?, native(row.note)?, native(page.draft_key)?)
+                } else if !UIKit.add(controller, native(row.text)?, native(row.note)?, native(row.id)?, row.group, row.route, native(row.icon)?, row.style) {
+                    return false
+                }
+                first = false
+            }
+            UIKit.equal(UIKit.title(controller), title)
         } catch {
             std.Malformed { .. } => false,
         }

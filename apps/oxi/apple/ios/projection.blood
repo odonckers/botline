@@ -1,0 +1,25 @@
+namespace oxi
+
+// Independent synthetic pins for the simulator only. The real session owner
+// supplies these values through its own authenticated route.
+fn simulator_scope(c: botlib.client.Client) -> DisplayScope {
+    DisplayScope { machine: "Mac Studio", peer: "Hudson", route: "fixture://studio/🌲",
+        server: "Mac Studio", log_id: "fixture", thread: "release",
+        selection: 9007199254740993, epoch: c.epoch, verified: true }
+}
+
+@export("oxi_snapshot")
+pub fn snapshot() -> bool {
+    let .Some(c) = smoke(fixture()) else { return false }
+    let scope = simulator_scope(c)
+    provide { DisplayHost } { publish_display(c, scope) }
+}
+
+test "empty scope and wrong server cannot expose the phone transcript" {
+    let .Some(c) = smoke(fixture()) else { assert false; return }
+    let initial = std.json.decode<std.json.Value>(display(c, DisplayScope {})) ?? .Null
+    assert botlib.field(initial, "verified").as_bool() == .Some(false)
+    assert botlib.field(initial, "items").len() == 0
+    c.host.server = "Other"
+    assert phone(c, THREAD) is .None
+}

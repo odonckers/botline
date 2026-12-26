@@ -1,0 +1,194 @@
+namespace oxi
+
+@derive(std.Json)
+struct PhoneIndex {
+    hostID: str = "studio", host: str, icon: str, trust: str, expanded: str, selected: str,
+    pins: Vec<str> = [], shelf: Vec<Conversation> = [], recent: Vec<Conversation> = [],
+    route: u64 = 0,
+}
+
+fn has_key(keys: Vec<str>, key: str) -> bool {
+    for k in keys { if k == key { return true } }
+    false
+}
+
+// Only the opaque value supplied for this verified conversation is a preference.
+fn phone_index(rows: Vec<Conversation>, verified: bool, pins: Vec<str>, expanded: str, selected: str,
+        action: str, target: str) -> PhoneIndex {
+    let out = PhoneIndex { host: "Mac Studio · Hudson", icon: "desktopcomputer",
+        trust: ACCESS.clone(), expanded: expanded.clone(), selected: selected.clone() }
+    let index: u64 = 0
+    let matches: u64 = 0
+    for i in 0..rows.len() {
+        if verified && !target.is_empty() && rows[i].key == target { matches += 1; index = i }
+    }
+    for pin in pins {
+        if !pin.is_empty() && !has_key(out.pins, pin) && !(matches == 1 && action == "unpin" && pin == target) {
+            out.pins.push(pin.clone())
+        }
+    }
+    if !verified {
+        out.hostID = "laptop"
+        out.host = "MacBook"
+        out.icon = "laptopcomputer"
+        out.trust = "Demo · Offline · Read only"
+        out.expanded = ""
+        out.selected = ""
+        return move out
+    }
+    if matches == 1 {
+        if action == "pin" && !has_key(out.pins, target) { out.pins.push(target.clone()) }
+        if action == "toggle" && !rows[index].tasks.is_empty() {
+            out.expanded = if expanded == target { "" } else { target.clone() }
+        }
+        if action == "open" {
+            out.selected = target.clone()
+            out.route = if index == 0 { THREAD } else { 10 + index }
+        }
+    }
+    let seen: Vec<str> = []
+    for pin in out.pins {
+        for row in rows {
+            if row.key == pin && !has_key(seen, pin) {
+                let entry = row.clone()
+                entry.selected = entry.key == out.selected
+                out.shelf.push(move entry)
+                seen.push(pin.clone())
+            }
+        }
+    }
+    for row in rows {
+        if !row.key.is_empty() && !has_key(seen, row.key) {
+            let entry = row.clone()
+            entry.selected = entry.key == out.selected
+            out.recent.push(move entry)
+            seen.push(row.key.clone())
+        }
+    }
+    if !has_key(seen, out.expanded) { out.expanded = "" }
+    if !has_key(seen, out.selected) { out.selected = "" }
+    move out
+}
+
+fn demo_rows(c: botlib.client.Client) -> Vec<Conversation> {
+    let rows: Vec<Conversation> = []
+    let scope = simulator_scope(c)
+    let release = Conversation { key: pin_key(scope, "", "00000000-0000-4000-8000-000000000010"), id: "00000000-0000-4000-8000-000000000010",
+        title: c.title.clone(), preview: preview_line(c.items), selected: true }
+    for item in c.items {
+        if item.kind == "command" || item.kind == "tool" {
+            release.tasks.push(ConversationTask { id: item.id.clone(), title: item.text.clone(),
+                status: if item.status.is_empty() { "Status unknown" } else { item.status.clone() } })
+        }
+    }
+    for p in c.pending {
+        release.status = "Pending request"
+        release.tasks.push(ConversationTask { id: p.id.clone(), title: p.summary.clone(), status: "Pending request" })
+    }
+    rows.push(move release)
+    let names = ["Shortcuts", "Highlands artwork", "Accessibility", "Team handoff"]
+    let messages = ["How should we group the new shortcuts?", "I kept the original image proportions.",
+        "Can we test navigation with VoiceOver?", "Which notes should go in the handoff?"]
+    for i in 0..names.len() {
+        let n = i + 1
+        let item = botlib.client.Item { id: "m$n", turn: "t$n", kind: "text", text: messages[i].clone(), status: "" }
+        rows.push(Conversation { key: pin_key(scope, "", "00000000-0000-4000-8000-00000000001$n"), id: "00000000-0000-4000-8000-00000000001$n",
+            title: names[i].clone(), preview: preview_line([item]) })
+    }
+    move rows
+}
+
+// The session owner must recheck this exact captured envelope before dispatch.
+// This simulator only resolves the local page. It never submits an event.
+fn open_intent(rows: Vec<Conversation>, key: str, binding: str, scope: DisplayScope) -> str {
+    if !scope.verified || binding.is_empty() || scope.selection == 0 || scope.route.is_empty() || key.is_empty() { return "" }
+    let event: str = ""
+    for row in rows {
+        if row.key == key {
+            if !event.is_empty() || row.key != pin_key(scope, row.bot, row.id) { return "" }
+            let target = if row.bot.is_empty() {
+                let thread = std.json.encode(row.id)
+                "\"type\":\"reopen\",\"thread\":$thread"
+            } else {
+                let id = std.json.encode(row.bot)
+                "\"type\":\"bot\",\"id\":$id"
+            }
+            let b = std.json.encode(binding)
+            let route = std.json.encode(scope.route)
+            event = "{$target,\"binding\":$b,\"route\":$route,\"selection\":\"${scope.selection}\",\"epoch\":\"${scope.epoch}\"}"
+        }
+    }
+    move event
+}
+
+fn demo_index(input: std.json.Value) -> Option<PhoneIndex> {
+    let .Some(c) = smoke(fixture()) else { return .None }
+    let v = std.json.decode<std.json.Value>(display(c, simulator_scope(c))) ?? .Null
+    let rows = demo_rows(c)
+    let action = botlib.text(input, "action")
+    let online = if action == "switch" { botlib.text(input, "target") == "studio" }
+        else { botlib.text(input, "hostID") != "laptop" }
+    let verified = online && botlib.field(v, "verified").as_bool() == .Some(true)
+    let keys = botlib.field(input, "pins")
+    let pins: Vec<str> = []
+    if keys.is_array() {
+        for i in 0..keys.len() { pins.push((keys.at(i) ?? .Null).as_str() ?? "") }
+    } else if verified { pins.push(rows[1].key.clone()) }
+    let initial = action == "initial"
+    let expanded = if initial { rows[0].key.clone() } else { botlib.text(input, "expanded") }
+    let selected = if initial { rows[0].key.clone() } else { botlib.text(input, "selected") }
+    let target = botlib.text(input, "target")
+    if action == "open" {
+        let scope = simulator_scope(c)
+        if !verified || open_intent(rows, target, display_binding(c, scope), scope).is_empty() { return .None }
+    }
+    .Some(phone_index(rows, verified, pins, expanded, selected, action, target))
+}
+
+@export("oxi_navigate")
+pub fn navigate(bytes: [u8]) -> bool {
+    let input = std.json.decode_value_bytes(bytes, 12) ?? .Null
+    if !input.is_object() { return false }
+    let .Some(index) = demo_index(input) else { return false }
+    provide { DisplayHost, std.mem.Arena } {
+        try {
+            let json = std.json.encode(index)
+            DisplayHost.publish(std.ffi.CStr.from_str(json)?)
+            true
+        } catch { std.Malformed { .. } => false }
+    }
+}
+
+test "navigator pins, removes duplicates, discloses and drops stale identity" {
+    let .Some(c) = smoke(fixture()) else { assert false; return }
+    let .Some(laptop) = demo_index(std.json.decode<std.json.Value>(r#"{"action":"switch","target":"laptop"}"#) ?? .Null) else { assert false; return }
+    assert laptop.hostID == "laptop" && laptop.recent.is_empty()
+    let .Some(studio) = demo_index(std.json.decode<std.json.Value>(r#"{"action":"switch","target":"studio","hostID":"laptop"}"#) ?? .Null) else { assert false; return }
+    assert studio.hostID == "studio" && studio.shelf.len() == 1
+    let r = demo_rows(c)
+    let k = r[0].key.clone()
+    let scope = simulator_scope(c)
+    let event = std.json.decode<std.json.Value>(open_intent(r, k, display_binding(c, scope), scope)) ?? .Null
+    assert botlib.text(event, "type") == "reopen" && botlib.text(event, "thread") == r[0].id
+    assert botlib.text(event, "selection") == "9007199254740993"
+    let p = phone_index(r, true, [k.clone(), k.clone()], "", "", "pin", k)
+    assert p.shelf.len() == 1 && p.recent.len() == 4 && p.pins.len() == 1
+    let u = phone_index(r, true, p.pins, "", "", "unpin", k)
+    assert u.pins.is_empty() && u.recent.len() == 5
+    let e = phone_index(r, true, [], "", "", "toggle", k)
+    assert e.expanded == k && e.recent[0].tasks.len() == 3
+    assert phone_index(r, true, [], k, "", "toggle", k).expanded.is_empty()
+    let off = phone_index(r, false, p.pins, k, k, "open", k)
+    assert off.route == 0 && off.recent.is_empty() && off.expanded.is_empty()
+    let replacement = simulator_scope(c)
+    replacement.peer = "different-account"
+    assert open_intent(r, k, display_binding(c, replacement), replacement).is_empty()
+    r[0].key = pin_key(replacement, "", r[0].id)
+    let next = phone_index(r, true, p.pins, k, k, "open", k)
+    assert next.shelf.is_empty() && next.route == 0 && next.selected.is_empty()
+    r[0].key = ""
+    assert phone_index(r, true, [], "", "", "pin", "").pins.is_empty()
+    assert preview_line(c.items) == "Verify the release. Do not publish anything."
+    c.items[1].text = "/private/example"
+    assert preview_line(c.items).is_empty()
+}
