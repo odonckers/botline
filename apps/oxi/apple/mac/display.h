@@ -44,6 +44,13 @@ static NSString *joined(NSArray<NSString *> *fields) {
     for (NSString *value in fields) if (value.length) [nonempty addObject:value];
     return [nonempty componentsJoinedByString:@"  ·  "];
 }
+static NSString *decisionText(NSDictionary *record) {
+    NSString *resolution = field(record,@"resolution"), *choice = field(record,@"label");
+    NSString *answer = field(record,@"answer");
+    if ([resolution isEqual:@"answered"] && [answer isEqual:@"choose"] && choice.length)
+        return [@"Decision recorded · " stringByAppendingString:choice];
+    return joined(@[resolution,choice,answer]);
+}
 static PreviewRow *appendView(NSUInteger kind, PreviewRow *parent, NSString *text) {
     PreviewRow *view = [PreviewRow new];
     view.text = text;
@@ -95,6 +102,7 @@ static void mountDisplay(void) {
     for (NSString *key in @[@"items",@"streaming"]) {
         for (NSDictionary *item in d[key]) {
             NSString *kind = field(item,@"kind");
+            if ([kind isEqual:@"assistant_message"]) kind = @"text";
             NSString *status = field(item,@"status");
             NSString *role = [kind isEqual:@"text"] ? @"Assistant" :
                 [kind isEqual:@"user_message"] ? @"You" : kind.capitalizedString;
@@ -112,7 +120,9 @@ static void mountDisplay(void) {
         }
     }
     for (NSDictionary *r in d[@"resolved"]) {
-        appendView(4,nil,joined(@[field(r,@"resolution"),field(r,@"label"),field(r,@"answer")]));
+        PreviewRow *decision = appendView(4,nil,decisionText(r));
+        decision.messageKind = @"decision";
+        decision.payload = r;
     }
     NSMutableArray *activity = [NSMutableArray new];
     for (NSDictionary *turn in d[@"turns"])

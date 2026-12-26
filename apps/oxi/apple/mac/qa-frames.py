@@ -9,8 +9,28 @@ import threading
 import time
 
 sys.path.insert(0, sys.argv[1])
+import qa_peer
 from qa_peer import BOT, TOOL, REQUEST, serve
 from check import scope
+
+
+# Use the Heme approval shape on the isolated peer. Review and Back only.
+original_history = qa_peer.history
+
+
+def heme_history():
+    thread = original_history()
+    thread["requests"][0]["details"] = dict(
+        kind="approval", action="file_read", summary="note.txt",
+        options=[dict(id="once", label="Allow once", description="allow_once"),
+                 dict(id="reject", label="Reject", description="reject_once")])
+    thread["items"][1]["content"] = dict(harness=dict(
+        kind="assistant_message", text="I have a simulated two-file patch to review."))
+    thread["items"][3]["content"]["harness"]["text"] = "May I read note.txt in this simulation?"
+    return thread
+
+
+qa_peer.history = heme_history
 
 
 def connect(listener):
@@ -51,16 +71,19 @@ def run(app, path):
     wait(lambda d: d["bots"])
     event("bot", id=BOT)
     wait(lambda d: len(d["actions"]) == 2)
-    assert [i["kind"] for i in view["display"]["items"]] == ["user_message", "text", "tool", "text"]
+    assert [i["kind"] for i in view["display"]["items"]] == ["user_message", "assistant_message", "tool", "text"]
+    assert view["display"]["items"][1]["text"] == "I have a simulated two-file patch to review."
+    assert json.loads(view["display"]["pending"][0]["details"]) == heme_history()["requests"][0]["details"]
+    assert {a["option"] for a in view["display"]["actions"]} == {"once", "reject"}
     capture("request")
     event("output", item=TOOL)
     wait(lambda d: len(d["changes"]["files"]) == 2)
     capture("changes")
     capture("split")
-    event("choose", request=REQUEST, option="deny")
-    assert view["review"] and view["option"] == "deny"
+    event("choose", request=REQUEST, option="reject")
+    assert view["review"] and view["option"] == "reject"
     capture("review")
-    event("back", request=REQUEST, option="deny", review=view["review"])
+    event("back", request=REQUEST, option="reject", review=view["review"])
     assert not view["review"] and len(view["display"]["actions"]) == 2
     return frames
 
@@ -77,7 +100,14 @@ with tempfile.TemporaryDirectory(dir="/tmp") as root, socket.socket(socket.AF_UN
             fixture.kill()
 
 if len(sys.argv) == 4:
+    failure = 0
     for name, frames in samples.items():
+        if os.environ.get("OXI_QA_WIDTH_ONLY") == "1" and name not in ("changes", "split"):
+            continue
         for theme in ("--light", "--dark"):
-            subprocess.run([sys.argv[3], name, theme, os.path.abspath(name)],
-                           input=json.dumps(frames).encode(), check=True, timeout=12)
+            result = subprocess.run([sys.argv[3], name, theme, os.path.abspath(name)],
+                                    input=json.dumps(frames).encode(), timeout=12)
+            if result.returncode:
+                print(name, theme, "exit", result.returncode, file=sys.stderr)
+                failure = failure or result.returncode
+    raise SystemExit(failure)

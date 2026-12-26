@@ -61,6 +61,28 @@ static NSViewController *controller(NSView *v) {
     return vc;
 }
 
+// Keep the opening preference through deferred AppKit layout. Hand the
+// divider back to AppKit before tracking or moving it programmatically.
+@interface OxiSplitView : NSSplitView
+@property(strong) NSLayoutConstraint *openingWidth;
+@end
+@implementation OxiSplitView
+- (void)releaseOpeningWidth {
+    self.openingWidth.active = NO;
+    self.openingWidth = nil;
+}
+- (void)mouseDown:(NSEvent *)event {
+    NSView *right = self.arrangedSubviews.lastObject;
+    CGFloat x = [self convertPoint:event.locationInWindow fromView:nil].x;
+    if (right && fabs(x - NSMinX(right.frame)) <= 16) [self releaseOpeningWidth];
+    [super mouseDown:event];
+}
+- (void)setPosition:(CGFloat)position ofDividerAtIndex:(NSInteger)index {
+    if (index == 1) [self releaseOpeningWidth];
+    [super setPosition:position ofDividerAtIndex:index];
+}
+@end
+
 @interface LookoutHost : NSObject <OxiNavigationOwner, NSToolbarDelegate, NSWindowDelegate, NSTextViewDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSSplitViewController *split;
@@ -136,27 +158,20 @@ static NSViewController *controller(NSView *v) {
     if (NSWidth(self.window.frame)<1080) { NSSplitViewItem *leading = self.split.splitViewItems.firstObject; leading.collapsed = YES; }
     self.inspector.collapsed = NO;
     if (!self.sizedChanges) {
+        OxiSplitView *split = (OxiSplitView *)self.split.splitView;
+        [self.window.contentView layoutSubtreeIfNeeded];
+        NSView *pane = self.inspector.viewController.view;
+        if (![pane isDescendantOf:split]) return;
         self.sizedChanges = YES;
-        // Let AppKit finish restoring the collapsed (or Machines) inspector
-        // before choosing its first Changes width. Never pin a user's divider.
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (self.inspector.collapsed || self.inspectorTag != 30) {
-                self.sizedChanges = NO;
-                return;
-            }
-            NSSplitView *split = self.split.splitView;
-            [self.window.contentView layoutSubtreeIfNeeded];
-            CGFloat width = NSWidth(split.bounds);
-            CGFloat target = MIN(960,MAX(380,width * 0.40));
-            NSView *pane = self.inspector.viewController.view;
-            NSLayoutConstraint *initial = [pane.widthAnchor constraintEqualToConstant:target];
-            initial.priority = 999;
-            initial.active = YES;
-            [split layoutSubtreeIfNeeded];
-            initial.active = NO;
-            [split setPosition:width - target - split.dividerThickness ofDividerAtIndex:1];
-            [split layoutSubtreeIfNeeded];
-        });
+        // Follow the actual split through window placement and first layout.
+        // A sampled constant goes stale when a window manager tiles the window.
+        split.openingWidth = [pane.widthAnchor constraintEqualToAnchor:split.widthAnchor multiplier:0.40];
+        // Keep all pane preferences below the window's stay-put priority.
+        // Otherwise AppKit can satisfy both a held pane width and the ratio
+        // by resizing the entire window instead of reflowing the conversation.
+        split.openingWidth.priority = NSLayoutPriorityWindowSizeStayPut - 10;
+        split.openingWidth.active = YES;
+        [split layoutSubtreeIfNeeded];
     }
 }
 - (void)revealFile:(NSButton *)sender {
@@ -371,6 +386,11 @@ static NSViewController *controller(NSView *v) {
     BOOL assistant = NO;
     for (PreviewRow *r in ordered) {
         if (alternate || [self diffExample]) break;
+        if ([r.messageKind isEqual:@"decision"]) {
+            [stream addObject:toolRow(r.text,@"checkmark.bubble",NSColor.secondaryLabelColor,riskText(r.payload))];
+            assistant = NO;
+            continue;
+        }
         if (r.kind == 4) {
             NSRange split = [r.text rangeOfString:@"\n"];
             BOOL user = receivedDisplay ? [r.messageKind isEqual:@"user_message"] : r == byID[@8];
@@ -513,14 +533,19 @@ static NSViewController *controller(NSView *v) {
         [thread.widthAnchor constraintLessThanOrEqualToConstant:752],
         [thread.topAnchor constraintEqualToAnchor:doc.topAnchor],
         [thread.bottomAnchor constraintEqualToAnchor:doc.bottomAnchor]]];
-    NSLayoutConstraint *fill = [thread.widthAnchor constraintEqualToConstant:752];
-    fill.priority = 749;
+    // 752 is a reading cap, never a minimum for the center split item.
+    NSLayoutConstraint *fill = [thread.widthAnchor constraintEqualToAnchor:doc.widthAnchor];
+    fill.priority = NSLayoutPriorityDefaultLow + 1;
     fill.active = YES;
     return scroll;
 }
 - (void)open {
     [NSApplication sharedApplication];
+#ifdef OXI_QA_CAPTURE
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+#else
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+#endif
     self.navigator = [OxiNavigator new];
     self.navigator.owner = self;
     if (option(@"--empty") && !receivedDisplay) { slot[0] = @"Oxi"; slot[3] = @"No machine selected"; }
@@ -530,6 +555,7 @@ static NSViewController *controller(NSView *v) {
     if (option(@"--dark")) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     if (option(@"--light")) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
     self.split = [NSSplitViewController new];
+    self.split.splitView = [OxiSplitView new];
     self.split.splitView.vertical = YES;
     self.split.splitView.dividerStyle = NSSplitViewDividerStyleThin;
 
@@ -554,10 +580,12 @@ static NSViewController *controller(NSView *v) {
     NSStackView *side = column(railViews,12);
     self.navigator.sidebar = side;
     NSSplitViewItem *sidebar = [NSSplitViewItem sidebarWithViewController:controller(side)];
+    sidebar.holdingPriority = NSLayoutPriorityWindowSizeStayPut - 70;
     sidebar.minimumThickness = 254;
     sidebar.maximumThickness = 410;
     sidebar.preferredThicknessFraction = 0.19;
     sidebar.canCollapse = YES;
+    sidebar.collapseBehavior = NSSplitViewItemCollapseBehaviorPreferResizingSiblingsWithFixedSplitView;
     [self.split addSplitViewItem:sidebar];
 
     NSScrollView *scroll = [self conversation];
@@ -632,6 +660,7 @@ static NSViewController *controller(NSView *v) {
         [center.trailingAnchor constraintEqualToAnchor:paper.trailingAnchor]]];
     NSSplitViewItem *main = [NSSplitViewItem splitViewItemWithViewController:controller(paper)];
     main.minimumThickness = 410;
+    main.holdingPriority = NSLayoutPriorityDefaultLow - 1;
     [self.split addSplitViewItem:main];
 
     self.heading = label(slot[9],NSFontTextStyleHeadline);
@@ -657,7 +686,9 @@ static NSViewController *controller(NSView *v) {
     [info setAccessibilityLabel:@"Activity and Memory inspector"];
     self.info = info;
     self.panel = [[OxiPatchPanel alloc] initWithOwner:self];
-    NSView *panelContainer = [NSView new];
+    NSVisualEffectView *panelContainer = [NSVisualEffectView new];
+    panelContainer.material = NSVisualEffectMaterialContentBackground;
+    panelContainer.blendingMode = NSVisualEffectBlendingModeWithinWindow;
     for (NSView *child in @[info,self.panel.view]) {
         child.translatesAutoresizingMaskIntoConstraints = NO;
         [panelContainer addSubview:child];
@@ -668,9 +699,10 @@ static NSViewController *controller(NSView *v) {
             [child.trailingAnchor constraintEqualToAnchor:panelContainer.trailingAnchor]]];
     }
     self.panel.view.hidden = YES;
-    self.inspector = [NSSplitViewItem inspectorWithViewController:controller(panelContainer)];
-    // Keep the divider above the transcript and composer width preferences (749).
-    self.inspector.holdingPriority = 800;
+    self.inspector = [NSSplitViewItem splitViewItemWithViewController:controller(panelContainer)];
+    // Opening Machines or Changes should reflow the center inside the current frame.
+    self.inspector.collapseBehavior = NSSplitViewItemCollapseBehaviorPreferResizingSiblingsWithFixedSplitView;
+    self.inspector.holdingPriority = NSLayoutPriorityWindowSizeStayPut - 40;
     self.inspector.minimumThickness = 380;
     self.inspector.maximumThickness = 960;
     self.inspector.preferredThicknessFraction = 0.40;
@@ -699,7 +731,12 @@ static NSViewController *controller(NSView *v) {
     w.toolbar = bar;
     if (empty && !sessionView) sidebar.collapsed = YES;
     [w center];
+#ifdef OXI_QA_CAPTURE
+    // Keep the QA window out of window management during the width checks.
+    [w.contentView layoutSubtreeIfNeeded];
+#else
     [w makeKeyAndOrderFront:nil];
+#endif
     [self.navigator scheduleRail];
     if (!empty && !receivedDisplay) {
         [doc layoutSubtreeIfNeeded];
@@ -711,7 +748,9 @@ static NSViewController *controller(NSView *v) {
     }
     if (!empty) [w makeFirstResponder:self.navigator.machine];
     if (sessionView && ![sessionView[@"online"] boolValue]) [self inspect:13];
+#ifndef OXI_QA_CAPTURE
     [NSApp activateIgnoringOtherApps:YES];
+#endif
     if (sessionView) return;
     if (option(@"--snapshot-dir")) {
         [self performSelector:@selector(saveSnapshot) withObject:nil afterDelay:0.8];

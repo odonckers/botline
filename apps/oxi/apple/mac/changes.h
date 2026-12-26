@@ -117,8 +117,7 @@ static NSView *codeLine(NSDictionary *line, NSInteger side, BOOL wrap) {
     [self refresh];
 }
 - (void)update:(id)sender {
-    if (sender == self.mode)
-        self.wrap.state = self.mode.selectedSegment ? NSControlStateValueOff : NSControlStateValueOn;
+    // Both layouts start wrapped. Only the Wrap checkbox changes this preference.
     [self refresh];
 }
 - (void)fold:(NSButton *)sender {

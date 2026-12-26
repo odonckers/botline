@@ -176,8 +176,9 @@ static NSView *composer(NSTextView *editor, NSButton *send, NSString *hint, id o
         [group.centerXAnchor constraintEqualToAnchor:wrapper.centerXAnchor],
         [group.widthAnchor constraintLessThanOrEqualToConstant:608],
         [group.widthAnchor constraintLessThanOrEqualToAnchor:wrapper.widthAnchor constant:-24]]];
-    NSLayoutConstraint *goal = [group.widthAnchor constraintEqualToConstant:608];
-    goal.priority = 749;
+    // Fill the available inset up to the cap without asking the window to grow.
+    NSLayoutConstraint *goal = [group.widthAnchor constraintEqualToAnchor:wrapper.widthAnchor constant:-24];
+    goal.priority = NSLayoutPriorityDefaultLow + 1;
     goal.active = YES;
     return wrapper;
 }
