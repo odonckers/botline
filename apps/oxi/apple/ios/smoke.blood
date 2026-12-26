@@ -1,0 +1,38 @@
+namespace oxi
+
+struct Screen {
+    title: str,
+    text: str,
+}
+
+fn receive(mut client: botlib.client.Client, json: str) -> std.bytes.Bytes {
+    let frame = botlib.frame(json)
+    client.feed(frame.view_of())
+}
+
+// No transport. Only the synthetic peer can provide this snapshot.
+fn smoke(snapshot: str) -> Option<Screen> {
+    let c = botlib.client.open("release")
+    if c.start().is_empty() { return .None }
+    let hello = r#"{"type":"hello","protocol":1,"server":"Mac Studio","role":"operator","log_id":"fixture","heartbeat_ms":1000}"#
+    if receive(mut c, hello).is_empty() { return .None }
+    if !receive(mut c, snapshot).is_empty() || !c.live || c.pending.len() != 1 { return .None }
+    // The shared Oxi guard must reject a decision from a previous selection.
+    let stale = Review { selection: 1, epoch: c.epoch, request: "read", option: "deny" }
+    if !confirm(mut c, 2, stale, "stale").is_empty() { return .None }
+    let request = c.pending[0]
+    if c.title != "Verify release" || request.id != "read" || request.summary != "Read CHANGELOG.md" {
+        return .None
+    }
+    .Some(Screen { title: c.title.clone(), text: "Rowan · Waiting for approval\n${request.summary}" })
+}
+
+fn fixture() -> str {
+    r#"{"type":"snapshot","subscription":1,"sequence":7,"body":{"kind":"thread","stream":{"id":"release","version":4,"thread":{"id":"release","title":"Verify release","turns":[{"id":"u","state":{"phase":"running"}}],"items":[],"requests":[{"id":"read","turn":"u","details":{"kind":"approval","summary":"Read CHANGELOG.md","options":[{"id":"allow_once","label":"Allow once"},{"id":"deny","label":"Deny"}]}}]}}}}"#
+}
+
+test "synthetic Oxi request is read only" {
+    let screen = smoke(fixture())
+    assert screen is .Some(view) && view.text == "Rowan · Waiting for approval\nRead CHANGELOG.md"
+    assert smoke("{}") is .None
+}
