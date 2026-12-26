@@ -116,6 +116,11 @@ static CGFloat navScale(void) {
     _expanded = [NSMutableSet set];
     if (_preview) {
         _items = [NSJSONSerialization JSONObjectWithData:[slot[29] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+        if (option(@"--changes")) {
+            NSMutableArray *examples = [_items mutableCopy];
+            examples[0] = [NSJSONSerialization JSONObjectWithData:[slot[34] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+            _items = examples.copy;
+        }
         _demo = _items.firstObject;
         _pins = [NSMutableOrderedSet orderedSetWithObject:pinKey(_items[1],YES)];
         [_expanded addObject:pinKey(_demo,YES)];

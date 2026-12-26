@@ -97,7 +97,7 @@ static NSView *toolRow(NSString *text, NSString *symbol, NSColor *color, NSStrin
     return insetRow(group);
 }
 
-static NSView *composer(NSTextView *editor, NSButton *send, NSString *hint) {
+static NSView *composer(NSTextView *editor, NSButton *send, NSString *hint, id owner) {
     NSScrollView *scroll = [NSScrollView new];
     scroll.drawsBackground = NO;
     scroll.hasVerticalScroller = YES;
@@ -114,21 +114,35 @@ static NSView *composer(NSTextView *editor, NSButton *send, NSString *hint) {
     editor.maxSize = NSMakeSize(CGFLOAT_MAX,CGFLOAT_MAX);
     [editor setAccessibilityLabel:hint];
     scroll.documentView = editor;
-    [scroll.heightAnchor constraintEqualToConstant:48].active = YES;
+    [scroll.heightAnchor constraintEqualToConstant:38].active = YES;
     send.image = [NSImage imageWithSystemSymbolName:@"arrow.up.circle.fill" accessibilityDescription:@"Send"];
     send.imagePosition = NSImageOnly;
     send.bordered = NO;
     send.toolTip = @"Send (⌘Return)";
-    NSStackView *input = [NSStackView stackViewWithViews:@[scroll,send]];
-    NSStackView *box = column(@[input],8);
-    box.wantsLayer = YES;
-    box.layer.cornerRadius = 14;
-    box.layer.borderWidth = 1;
-    box.layer.borderColor = [NSColor colorWithWhite:0.5 alpha:0.35].CGColor;
+    NSButton *shield = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"shield" accessibilityDescription:@"Machine and permissions"]
+        target:owner action:@selector(intent:)];
+    shield.bordered = NO;
+    shield.tag = 13;
+    shield.toolTip = @"Machine and permissions";
+    NSButton *context = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"plus.circle" accessibilityDescription:@"Show captured context"]
+        target:owner action:@selector(showChanges:)];
+    context.bordered = NO;
+    context.toolTip = @"Review captured changes and outputs";
     NSTextField *caption = label(hint,NSFontTextStyleCallout);
     caption.textColor = NSColor.secondaryLabelColor;
-    NSStackView *group = column(@[caption,box],0);
-    group.spacing = 6;
+    caption.identifier = @"composerHint";
+    send.image = [send.image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:24 weight:NSFontWeightMedium]];
+    NSStackView *input = [NSStackView stackViewWithViews:@[context,shield,caption,[NSView new],send]];
+    NSStackView *group = column(@[scroll,input],10);
+    group.spacing = 2;
+    group.wantsLayer = YES;
+    group.layer.cornerRadius = 16;
+    group.layer.borderWidth = 1;
+    group.layer.backgroundColor = [NSColor colorWithWhite:0.5 alpha:0.12].CGColor;
+    group.layer.borderColor = [NSColor colorWithWhite:0.6 alpha:0.34].CGColor;
+    group.layer.shadowOpacity = 0.10;
+    group.layer.shadowRadius = 6;
+    group.layer.shadowOffset = CGSizeMake(0,-2);
     NSView *wrapper = [NSView new];
     group.translatesAutoresizingMaskIntoConstraints = NO;
     [wrapper addSubview:group];
@@ -136,9 +150,9 @@ static NSView *composer(NSTextView *editor, NSButton *send, NSString *hint) {
         [group.topAnchor constraintEqualToAnchor:wrapper.topAnchor],
         [group.bottomAnchor constraintEqualToAnchor:wrapper.bottomAnchor],
         [group.centerXAnchor constraintEqualToAnchor:wrapper.centerXAnchor],
-        [group.widthAnchor constraintLessThanOrEqualToConstant:712],
+        [group.widthAnchor constraintLessThanOrEqualToConstant:608],
         [group.widthAnchor constraintLessThanOrEqualToAnchor:wrapper.widthAnchor constant:-24]]];
-    NSLayoutConstraint *goal = [group.widthAnchor constraintEqualToConstant:712];
+    NSLayoutConstraint *goal = [group.widthAnchor constraintEqualToConstant:608];
     goal.priority = 749;
     goal.active = YES;
     return wrapper;

@@ -11,7 +11,7 @@ static BOOL exportWindow(NSWindow *window, NSString *directory) {
     [frame cacheDisplayInRect:frame.bounds toBitmapImageRep:bitmap];
     NSData *png = [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     if (!png.length) return NO;
-    NSString *base = option(@"--empty") ? @"empty" : option(@"--compact") ? @"compact" : @"mac";
+    NSString *base = option(@"--changes") ? @"chat-diff" : option(@"--empty") ? @"empty" : option(@"--compact") ? @"compact" : @"mac";
     NSString *name = [NSString stringWithFormat:@"%@-%@.png",base,option(@"--dark") ? @"dark" : @"light"];
     NSString *path = [directory stringByAppendingPathComponent:name];
     NSError *error = nil;

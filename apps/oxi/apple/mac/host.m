@@ -10,11 +10,11 @@
 #import "rows.h"
 #import "scene.h"
 #import "snapshot.h"
-static NSString *slot[30];
+static NSString *slot[35];
 #import "display.h"
 #import "live-controls.h"
 uint64_t oxi_put(uint64_t index, const uint8_t *bytes, uint64_t length) {
-    if (![NSThread isMainThread] || index >= 30 || (!bytes && length)) return 0;
+    if (![NSThread isMainThread] || index >= 35 || (!bytes && length)) return 0;
     @autoreleasepool {
         NSString *s = [[NSString alloc] initWithBytes:bytes length:length encoding:NSUTF8StringEncoding];
         if (!s) return 0;
@@ -52,6 +52,7 @@ static NSStackView *column(NSArray<NSView *> *views, CGFloat inset) {
 
 #import "controls.h"
 #import "navigator.h"
+#import "changes.h"
 
 static NSViewController *controller(NSView *v) {
     NSViewController *vc = [NSViewController new];
@@ -63,6 +64,9 @@ static NSViewController *controller(NSView *v) {
 @property(strong) NSWindow *window;
 @property(strong) NSSplitViewController *split;
 @property(strong) NSSplitViewItem *inspector;
+@property(strong) OxiPatchPanel *panel;
+@property(strong) NSView *info;
+- (void)showChanges:(id)sender;
 @property(strong) NSTextField *heading, *detail, *status, *taskTitle, *identity, *trust;
 @property(strong) OxiNavigator *navigator;
 @property NSInteger event;
@@ -90,7 +94,49 @@ static NSViewController *controller(NSView *v) {
     [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
         modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:0 data1:0 data2:0] atStart:NO];
 }
+- (BOOL)diffExample {
+    return !receivedDisplay && option(@"--changes") && self.navigator.demo == self.navigator.items.firstObject;
+}
+- (NSDictionary *)patch {
+    if ([self diffExample])
+        return [NSJSONSerialization JSONObjectWithData:[slot[30] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:NULL];
+    id value = displayV1[@"changes"];
+    return [displayV1[@"verified"] boolValue] && [displayV1[@"live"] boolValue] && [value isKindOfClass:NSDictionary.class] ? value : nil;
+}
+- (void)showChanges:(id)sender {
+    if (!self.inspector.collapsed && self.inspectorTag==30 && sender && [sender isKindOfClass:NSToolbarItem.class]) {
+        self.inspector.collapsed = YES;
+        return;
+    }
+    self.inspectorTag = 30;
+    NSDictionary *patch = [self patch];
+    if (![self.panel.patch isEqual:patch]) [self.panel.folded removeAllIndexes];
+    self.panel.patch = patch;
+    NSMutableArray *outputs = [NSMutableArray new], *tasks = [NSMutableArray new];
+    if (receivedDisplay && [displayV1[@"verified"] boolValue] && [displayV1[@"live"] boolValue]) {
+        for (NSDictionary *item in displayV1[@"items"]) {
+            NSString *kind = field(item,@"kind");
+            if ([kind isEqual:@"tool"] || [kind isEqual:@"command"]) [outputs addObject:field(item,@"text")];
+        }
+        for (NSDictionary *task in displayV1[@"tasks"]) [tasks addObject:joined(@[field(task,@"title"),field(task,@"phase"),field(task,@"doing")])];
+    } else if (!receivedDisplay && ![self diffExample]) {
+        for (NSDictionary *task in self.navigator.demo[@"tasks"]) [tasks addObject:joined(@[field(task,@"title"),field(task,@"status")])];
+        if (self.navigator.demo == self.navigator.items.firstObject)
+            for (PreviewRow *row in ordered) if (row.kind==5) [outputs addObject:row.text];
+    }
+    self.panel.outputs = outputs;
+    self.panel.tasks = tasks;
+    if (sender) self.panel.tabs.selectedSegment = 0;
+    [self.panel refresh];
+    self.info.hidden = YES;
+    self.panel.view.hidden = NO;
+    if (NSWidth(self.window.frame)<1080) { NSSplitViewItem *leading = self.split.splitViewItems.firstObject; leading.collapsed = YES; }
+    self.inspector.collapsed = NO;
+}
 - (void)inspect:(NSInteger)i {
+    if (i == 30) { [self showChanges:nil]; return; }
+    self.panel.view.hidden = YES;
+    self.info.hidden = NO;
     self.inspectorTag = i;
     self.heading.stringValue = slot[i];
     self.detail.stringValue = slot[i+1];
@@ -99,6 +145,7 @@ static NSViewController *controller(NSView *v) {
     }
     if (!receivedDisplay && self.navigator.demo != self.navigator.items.firstObject && i == 9)
         self.detail.stringValue = field(self.navigator.demo,@"status");
+    if ([self diffExample] && i == 9) self.detail.stringValue = field(self.navigator.demo,@"status");
     self.status.stringValue = slot[20] ?: @"";
     self.machine.hidden = i != 13;
     self.connect.hidden = !sessionView || i != 13;
@@ -163,13 +210,21 @@ static NSViewController *controller(NSView *v) {
     return b;
 }
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)bar {
-    return @[@"sidebar", @"9",@"15",@"17",NSToolbarSidebarTrackingSeparatorItemIdentifier,NSToolbarFlexibleSpaceItemIdentifier,@"11"];
+    return @[@"sidebar", NSToolbarSidebarTrackingSeparatorItemIdentifier,@"9",@"15",NSToolbarFlexibleSpaceItemIdentifier,@"changes"];
 }
 - (NSArray *)toolbarAllowedItemIdentifiers:(NSToolbar *)bar {
     return [self toolbarDefaultItemIdentifiers:bar];
 }
 - (NSToolbarItem *)toolbar:(NSToolbar *)bar itemForItemIdentifier:(NSString *)key willBeInsertedIntoToolbar:(BOOL)flag {
     NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:key];
+    if ([key isEqual:@"changes"]) {
+        item.label = @"Changes and outputs";
+        item.toolTip = @"Changes (⇧⌘D)";
+        item.image = [NSImage imageWithSystemSymbolName:@"sidebar.right" accessibilityDescription:item.label];
+        item.target = self;
+        item.action = @selector(showChanges:);
+        return item;
+    }
     NSInteger i = key.integerValue;
     item.label = i ? slot[i] : @"Toggle Sidebar";
     item.toolTip = item.label;
@@ -194,6 +249,9 @@ static NSViewController *controller(NSView *v) {
     [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
     NSMenu *view = [[NSMenu alloc] initWithTitle:@"View"];
     [bar addItemWithTitle:@"View" action:NULL keyEquivalent:@""].submenu = view;
+    NSMenuItem *diff = [view addItemWithTitle:@"Changes" action:@selector(showChanges:) keyEquivalent:@"d"];
+    diff.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+    diff.target = self;
     NSMenuItem *pin = [view addItemWithTitle:@"Pin or Unpin Conversation" action:@selector(pin:) keyEquivalent:@"p"];
     pin.target = self.navigator;
     pin.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagOption;
@@ -243,14 +301,22 @@ static NSViewController *controller(NSView *v) {
         [stream addObject:label(field(self.navigator.demo,@"title"),NSFontTextStyleHeadline)];
         [stream addObject:bubble(field(self.navigator.demo,@"preview"),NO)];
     }
+    if ([self diffExample]) {
+        [stream addObject:bubble([slot[31] substringFromIndex:4],YES)];
+        [stream addObject:space(8)];
+        [stream addObject:[NSStackView stackViewWithViews:@[markView(26),label(@"Rowan",NSFontTextStyleHeadline),[NSView new]]]];
+        [stream addObject:bubble([slot[32] substringFromIndex:6],NO)];
+        [stream addObject:bubble([slot[33] substringFromIndex:6],NO)];
+    }
     for (PreviewRow *r in ordered) {
-        if (alternate) break;
+        if (alternate || [self diffExample]) break;
         if (r.kind == 4) {
             NSRange split = [r.text rangeOfString:@"\n"];
-            BOOL user = !receivedDisplay && r == byID[@8];
+            BOOL user = receivedDisplay ? [r.text hasPrefix:@"user_message\n"] : r == byID[@8];
             if (stream.count) [stream addObject:space(4)];
             if (split.location != NSNotFound && !user) {
                 NSString *name = [r.text substringToIndex:split.location];
+                if (receivedDisplay && [name isEqual:@"text"]) name = @"Assistant";
                 NSTextField *speaker = label(name,NSFontTextStyleHeadline);
                 speaker.font = [NSFont systemFontOfSize:MAX(14,speaker.font.pointSize) weight:NSFontWeightSemibold];
                 NSView *avatar = receivedDisplay ? symbolView(@"text.bubble",nil,28,NSColor.secondaryLabelColor) : markView(28);
@@ -346,6 +412,18 @@ static NSViewController *controller(NSView *v) {
             if ([displayV1[key] length]) [stream addObject:label(joined(@[key,displayV1[key]]),NSFontTextStyleBody)];
         }
     }
+    for (NSDictionary *file in patchFiles([self patch])) {
+        NSButton *open = [NSButton buttonWithTitle:@"Changes" target:self action:@selector(showChanges:)];
+        open.image = [NSImage imageWithSystemSymbolName:@"chevron.left.forwardslash.chevron.right" accessibilityDescription:nil];
+        open.imagePosition = NSImageLeading;
+        open.bezelStyle = NSBezelStyleRounded;
+        NSString *count = [NSString stringWithFormat:@"+%@  −%@",file[@"added"],file[@"removed"]];
+        NSTextField *path = label(file[@"path"],NSFontTextStyleCallout);
+        path.lineBreakMode = NSLineBreakByCharWrapping;
+        NSStackView *summary = [NSStackView stackViewWithViews:@[open,path,[NSView new],codeLabel(count)]];
+        summary.edgeInsets = NSEdgeInsetsMake(9,4,9,4);
+        [stream addObject:insetRow(summary)];
+    }
     NSStackView *thread = column(stream,20);
     thread.spacing = 9;
     NSScrollView *scroll = [NSScrollView new];
@@ -375,6 +453,7 @@ static NSViewController *controller(NSView *v) {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     self.navigator = [OxiNavigator new];
     self.navigator.owner = self;
+    if ([self diffExample]) slot[3] = field(self.navigator.demo,@"title");
     [self menus];
     BOOL empty = option(@"--empty") || (receivedDisplay && ordered.count <= 3 && ![displayV1[@"exists"] boolValue]);
     if (option(@"--dark")) NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
@@ -416,7 +495,7 @@ static NSViewController *controller(NSView *v) {
     self.send = [NSButton buttonWithTitle:@"Send" target:nil action:NULL];
     self.send.enabled = NO;
     if (sessionView) { self.send.target = self; self.send.action = @selector(sendText:); }
-    NSView *input = composer(self.draft,self.send,slot[8]);
+    NSView *input = composer(self.draft,self.send,slot[8],self);
     self.taskTitle = label(slot[3],NSFontTextStyleHeadline);
     self.identity = label(slot[0],NSFontTextStyleBody);
     self.trust = label(slot[2],NSFontTextStyleSubheadline);
@@ -495,9 +574,23 @@ static NSViewController *controller(NSView *v) {
     self.connect.hidden = YES;
     self.machine.hidden = YES;
     [info setAccessibilityLabel:@"Activity and Memory inspector"];
-    self.inspector = [NSSplitViewItem inspectorWithViewController:controller(info)];
-    self.inspector.minimumThickness = 230;
-    self.inspector.maximumThickness = 320;
+    self.info = info;
+    self.panel = [[OxiPatchPanel alloc] initWithOwner:self];
+    NSView *panelContainer = [NSView new];
+    for (NSView *child in @[info,self.panel.view]) {
+        child.translatesAutoresizingMaskIntoConstraints = NO;
+        [panelContainer addSubview:child];
+        [NSLayoutConstraint activateConstraints:@[
+            [child.topAnchor constraintEqualToAnchor:panelContainer.topAnchor],
+            [child.bottomAnchor constraintEqualToAnchor:panelContainer.bottomAnchor],
+            [child.leadingAnchor constraintEqualToAnchor:panelContainer.leadingAnchor],
+            [child.trailingAnchor constraintEqualToAnchor:panelContainer.trailingAnchor]]];
+    }
+    self.panel.view.hidden = YES;
+    self.inspector = [NSSplitViewItem inspectorWithViewController:controller(panelContainer)];
+    self.inspector.minimumThickness = 380;
+    self.inspector.maximumThickness = 960;
+    self.inspector.preferredThicknessFraction = 0.40;
     self.inspector.canCollapse = YES;
     [self.split addSplitViewItem:self.inspector];
     self.inspector.collapsed = YES;
@@ -512,9 +605,10 @@ static NSViewController *controller(NSView *v) {
     [w setContentSize:NSMakeSize(1360,880)];
     w.contentMinSize = NSMakeSize(680,440);
     NSRect visible = NSScreen.mainScreen.visibleFrame;
-    [w setFrame:NSMakeRect(0,0,MIN(option(@"--compact") ? 920 : 1360,visible.size.width-48),MIN(option(@"--compact") ? 650 : 880,visible.size.height-48)) display:NO];
+    [w setFrame:NSMakeRect(0,0,MIN(option(@"--compact") ? 920 : [self diffExample] ? 1640 : 1360,visible.size.width-48),MIN(option(@"--compact") ? 650 : 880,visible.size.height-48)) display:NO];
     w.title = @"Oxi";
     w.toolbarStyle = NSWindowToolbarStyleUnifiedCompact;
+    w.titlebarAppearsTransparent = YES;
     NSToolbar *bar = [[NSToolbar alloc] initWithIdentifier:@"Oxi"];
     bar.delegate = self;
     bar.displayMode = NSToolbarDisplayModeIconOnly;
@@ -527,6 +621,10 @@ static NSViewController *controller(NSView *v) {
         [doc scrollPoint:NSMakePoint(0,MAX(0,NSHeight(doc.bounds)-NSHeight(scroll.contentView.bounds)))];
     }
     if (!empty) [self.split.splitView setPosition:MAX(276,NSWidth(w.frame)*0.21) ofDividerAtIndex:0];
+    if ([self diffExample]) {
+        [self showChanges:nil];
+        [self.split.splitView setPosition:MAX(670,NSWidth(w.frame)*0.60) ofDividerAtIndex:1];
+    }
     if (!empty) [w makeFirstResponder:self.navigator.machine];
     if (sessionView && ![sessionView[@"online"] boolValue]) [self inspect:13];
     [NSApp activateIgnoringOtherApps:YES];

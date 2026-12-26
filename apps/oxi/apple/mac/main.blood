@@ -20,6 +20,109 @@ fn row(kind: u64, id: u64, parent: u64, text: str) -> bool needs { AppKit } {
 
 // Fixed test data only. No client, file access or approval authority.
 fn snapshot() -> bool needs { AppKit } {
+    put(34, r#"{"key":"demo-review","id":"review","title":"Review checklist","preview":"I also added a place to record outstanding checks. Nothing has been published.","status":"Proposed changes","selected":true,"tasks":[]}"#) &&
+    put(30, r#"{
+  "files": [
+    {
+      "path": "docs/release-checklist.md",
+      "added": 5,
+      "removed": 4,
+      "lines": [
+        {
+          "kind": "hunk",
+          "old": "",
+          "new": "",
+          "text": "@@ -1,9 +1,10 @@"
+        },
+        {
+          "old": "1",
+          "new": "1",
+          "kind": "context",
+          "text": "\u0023 Release checklist"
+        },
+        {
+          "old": "2",
+          "new": "2",
+          "kind": "context",
+          "text": ""
+        },
+        {
+          "old": "3",
+          "new": "3",
+          "kind": "context",
+          "text": "\u0023# Before publishing"
+        },
+        {
+          "old": "4",
+          "new": "",
+          "kind": "remove",
+          "text": "- Check the version tag"
+        },
+        {
+          "old": "5",
+          "new": "",
+          "kind": "remove",
+          "text": "- Test the build"
+        },
+        {
+          "old": "6",
+          "new": "",
+          "kind": "remove",
+          "text": "- Read the release notes"
+        },
+        {
+          "old": "",
+          "new": "4",
+          "kind": "add",
+          "text": "- Match the tag to the build version"
+        },
+        {
+          "old": "",
+          "new": "5",
+          "kind": "add",
+          "text": "- Wait for every test to finish"
+        },
+        {
+          "old": "",
+          "new": "6",
+          "kind": "add",
+          "text": "- Compare the approved release notes"
+        },
+        {
+          "old": "",
+          "new": "7",
+          "kind": "add",
+          "text": "- Record outstanding checks"
+        },
+        {
+          "old": "7",
+          "new": "8",
+          "kind": "context",
+          "text": ""
+        },
+        {
+          "old": "8",
+          "new": "9",
+          "kind": "context",
+          "text": "\u0023# Sign-off"
+        },
+        {
+          "old": "9",
+          "new": "",
+          "kind": "remove",
+          "text": "- Publish when ready"
+        },
+        {
+          "old": "",
+          "new": "10",
+          "kind": "add",
+          "text": "- Request a separate release decision"
+        }
+      ]
+    }
+  ],
+  "truncated": false
+}"#) &&
     put(29, r#"[
         {"key":"demo-a","id":"a","title":"Verify release","preview":"The tag matches. While the tests run, I need the changelog to check for missing entries.","status":"Waiting for approval","selected":true,"tasks":[{"title":"Check tag","status":"Done"},{"title":"Run tests","status":"Running"},{"title":"Compare notes","status":"Waiting"}]},
         {"key":"demo-b","id":"b","title":"Rowan","preview":"I grouped the notes by milestone.","status":"Done","selected":false,"tasks":[]},
@@ -53,6 +156,9 @@ fn snapshot() -> bool needs { AppKit } {
     put(25, "Browse machines") && put(26, "Machine name") &&
     put(27, "/workspace/oxi/CHANGELOG.md") &&
     put(28, "Preview only. Identity is simulated and decisions won’t be sent.") &&
+    put(31, "You\nTighten the release checklist. Make it clear that publishing needs a separate decision.") &&
+    put(32, "Rowan\nI separated verification from sign-off. The checklist now asks for a matching tag, a complete test run and a review of the approved notes.") &&
+    put(33, "Rowan\nI also added a place to record outstanding checks. Nothing has been published.") &&
     row(1, 1, 0, "Mac Studio · Hudson") &&
     row(2, 2, 1, "Oxi 1.0") &&
     row(3, 3, 2, "Verify release") &&

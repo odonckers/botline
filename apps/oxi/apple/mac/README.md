@@ -14,3 +14,5 @@ Compile `host.m` with ARC, AppKit and QuartzCore. Use `mac-host.h` on the main t
 The snapshot envelope carries the owner’s binding, route, selection, epoch, request, option, review and nested display v1. A top-level draft may restore the editor. Decisions require entries in display.actions. Only Blood can validate current authority and send a command.
 
 Click or press Return to open a conversation. Use the context menu or ⌥⌘P to pin or unpin. ⌘K opens Machines. Only opaque verified Blood keys persist. The preview uses separate in-memory pins.
+
+Run `./snapshot-diff.sh "$PWD/.build/diff-review"` for separate light and dark synthetic chat and patch PNGs. ⇧⌘D opens Changes. Unified, split, wrap and file disclosure operate on the supplied lines. Only verified live display.changes is shown outside the fixture. No file access, shell or Git queries. Turn and repository scopes, whitespace filtering, category metadata and session creation are unavailable in this projection.

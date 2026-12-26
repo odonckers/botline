@@ -99,10 +99,10 @@ uint64_t oxi_mac_receive(const char *json) {
         }
         if ([s[@"draft"] isKindOfClass:NSString.class] && !liveWindow.draft.hasMarkedText &&
             ![liveWindow.draft.string isEqual:s[@"draft"]]) liveWindow.draft.string = s[@"draft"];
-        if (liveWindow.input.subviews.count) {
-            NSStackView *group = (NSStackView *)liveWindow.input.subviews.firstObject;
-            if ([group isKindOfClass:NSStackView.class] && [group.arrangedSubviews.firstObject isKindOfClass:NSTextField.class])
-                [(NSTextField *)group.arrangedSubviews.firstObject setStringValue:slot[8]];
+        NSStackView *group = (NSStackView *)liveWindow.input.subviews.firstObject;
+        NSStackView *footer = group.arrangedSubviews.lastObject;
+        for (NSView *v in footer.arrangedSubviews) {
+            if ([v.identifier isEqual:@"composerHint"]) [(NSTextField *)v setStringValue:slot[8]];
         }
         [liveWindow.draft setAccessibilityLabel:slot[8]];
         liveWindow.draft.editable = writing();
