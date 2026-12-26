@@ -1,0 +1,207 @@
+namespace lookout
+
+extern service AppKit {
+    fn put(slot: u64, text: [u8]) -> u64 = "oxi_put"
+    fn row(kind: u64, id: u64, parent: u64, text: [u8]) -> u64 = "oxi_row"
+    fn next() -> u64 = "oxi_next"
+}
+
+fn put(slot: u64, text: str) -> bool needs { AppKit } {
+    let b = std.bytes.Bytes.with_capacity(text.len)
+    b.push_str(text)
+    AppKit.put(slot, b.view_of()) == 1
+}
+
+fn row(kind: u64, id: u64, parent: u64, text: str) -> bool needs { AppKit } {
+    let b = std.bytes.Bytes.with_capacity(text.len)
+    b.push_str(text)
+    AppKit.row(kind, id, parent, b.view_of()) == 1
+}
+
+// Fixed test data only. No client, file access or approval authority.
+fn snapshot() -> bool needs { AppKit } {
+    put(34, r#"{"key":"demo-review","id":"review","title":"Review checklist","preview":"I also added a place to record outstanding checks. Nothing has been published.","status":"Proposed changes","selected":true,"tasks":[]}"#) &&
+    put(30, r#"{
+  "files": [
+    {
+      "path": "docs/release-checklist.md",
+      "added": 5,
+      "removed": 4,
+      "lines": [
+        {
+          "kind": "hunk",
+          "old": "",
+          "new": "",
+          "text": "@@ -1,9 +1,10 @@"
+        },
+        {
+          "old": "1",
+          "new": "1",
+          "kind": "context",
+          "text": "\u0023 Release checklist"
+        },
+        {
+          "old": "2",
+          "new": "2",
+          "kind": "context",
+          "text": ""
+        },
+        {
+          "old": "3",
+          "new": "3",
+          "kind": "context",
+          "text": "\u0023# Before publishing"
+        },
+        {
+          "old": "4",
+          "new": "",
+          "kind": "remove",
+          "text": "- Check the version tag"
+        },
+        {
+          "old": "5",
+          "new": "",
+          "kind": "remove",
+          "text": "- Test the build"
+        },
+        {
+          "old": "6",
+          "new": "",
+          "kind": "remove",
+          "text": "- Read the release notes"
+        },
+        {
+          "old": "",
+          "new": "4",
+          "kind": "add",
+          "text": "- Match the tag to the build version"
+        },
+        {
+          "old": "",
+          "new": "5",
+          "kind": "add",
+          "text": "- Wait for every test to finish"
+        },
+        {
+          "old": "",
+          "new": "6",
+          "kind": "add",
+          "text": "- Compare the approved release notes"
+        },
+        {
+          "old": "",
+          "new": "7",
+          "kind": "add",
+          "text": "- Record outstanding checks"
+        },
+        {
+          "old": "7",
+          "new": "8",
+          "kind": "context",
+          "text": ""
+        },
+        {
+          "old": "8",
+          "new": "9",
+          "kind": "context",
+          "text": "\u0023# Sign-off"
+        },
+        {
+          "old": "9",
+          "new": "",
+          "kind": "remove",
+          "text": "- Publish when ready"
+        },
+        {
+          "old": "",
+          "new": "10",
+          "kind": "add",
+          "text": "- Request a separate release decision"
+        }
+      ]
+    }
+  ],
+  "truncated": false
+}"#) &&
+    put(29, r#"[
+        {"key":"demo-a","id":"a","title":"Verify release","preview":"The tag matches. While the tests run, I need the changelog to check for missing entries.","status":"Waiting for approval","selected":true,"tasks":[{"title":"Check tag","status":"Done"},{"title":"Run tests","status":"Running"},{"title":"Compare notes","status":"Waiting"}]},
+        {"key":"demo-b","id":"b","title":"Rowan","preview":"I grouped the notes by milestone.","status":"Done","selected":false,"tasks":[]},
+        {"key":"demo-c","id":"c","title":"Design review","preview":"Can we compare both appearances?","status":"","selected":false,"tasks":[]},
+        {"key":"demo-d","id":"d","title":"Onboarding","preview":"The welcome copy is ready for review.","status":"","selected":false,"tasks":[]},
+        {"key":"demo-e","id":"e","title":"Build times","preview":"The last three builds were faster.","status":"","selected":false,"tasks":[]}
+    ]"#) &&
+    put(0, "Mac Studio · Hudson") &&
+    put(1, "Rowan") &&
+    put(2, "Synthetic preview") &&
+    put(3, "Verify release") &&
+    put(4, "1 of 3 checks complete") &&
+    put(5, "Read CHANGELOG.md once?") &&
+    put(6, "Rowan requests one read on Mac Studio · Hudson. The file contents would enter this conversation. No files would change. Denying blocks this read.") &&
+    put(7, "Details") &&
+    put(8, "Message · Draft only") &&
+    put(9, "Activity") &&
+    put(10, "Release checks") &&
+    put(11, "Memory") &&
+    put(12, "No memory data supplied.") &&
+    put(13, "Machines") &&
+    put(14, "Mac Studio · Hudson\nSynthetic identity only. Switching is unavailable.") &&
+    put(15, "Commands") &&
+    put(16, "⇧⌘P   Commands\n⌘.   Activity\n⌘T   New tab\n⌃⌘S   Sidebar") &&
+    put(17, "New tab") &&
+    put(18, "New tab requested · Preview only") &&
+    put(19, "Machines") &&
+    put(21, "Deny") && put(22, "Allow once") &&
+    put(23, "No machine selected") &&
+    put(24, "Choose a verified machine to view its conversations.") &&
+    put(25, "Browse machines") && put(26, "Machine name") &&
+    put(27, "/workspace/oxi/CHANGELOG.md") &&
+    put(28, "Preview only. Identity is simulated and decisions won’t be sent.") &&
+    put(31, "You\nTighten the release checklist. Make it clear that publishing needs a separate decision.") &&
+    put(32, "Rowan\nI separated verification from sign-off. The checklist now asks for a matching tag, a complete test run and a review of the approved notes.") &&
+    put(33, "Rowan\nI also added a place to record outstanding checks. Nothing has been published.") &&
+    row(1, 1, 0, "Mac Studio · Hudson") &&
+    row(2, 2, 1, "Oxi 1.0") &&
+    row(3, 3, 2, "Verify release") &&
+    row(3, 4, 3, "Check tag · Done") &&
+    row(3, 5, 3, "Tests · Running") &&
+    row(3, 6, 3, "Notes · Waiting") &&
+    row(4, 7, 3, "Rowan\nThe release candidate is ready on Hudson. What should I check?") &&
+    row(4, 8, 3, "You\nCheck Oxi 1.0 against the release notes. Flag anything missing.") &&
+    row(4, 9, 3, "Rowan\nI’ll check the tag, run the tests and compare the changes with the notes.") &&
+    row(5, 10, 4, "Check tag    ·    v1.0.0 matches") &&
+    row(5, 11, 5, "Run tests    ·    Running, 38 of 46") &&
+    row(5, 12, 6, "Compare notes    ·    Waiting for approval") &&
+    row(4, 13, 3, "The tag matches. While the tests run, I need the changelog to check for missing entries.") &&
+    row(6, 14, 6, "Approval required") &&
+    row(7, 15, 3, "Tag matched\nTests running\nRead waiting for approval") &&
+    row(8, 16, 3, "No memory data supplied.")
+}
+
+fn run() -> u8 needs { AppKit } {
+    if !snapshot() { return 1 }
+    loop {
+        let event = AppKit.next()
+        if event == 0 { return 0 }
+        if event < 5 || event > 17 || event % 2 == 0 { return 2 }
+        if !put(20, if event == 5 { "Review only · No decision sent" } else { "Preview" }) { return 1 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { AppKit } { run() }
+}
+
+test "host accepts UTF-8 and refuses unknown slots" {
+    provide { AppKit } {
+        assert put(0, "Hudson · ✓")
+        assert !put(99, "unknown")
+    }
+}
+
+test "invalid type, zero ID and orphan rejected" {
+    provide { AppKit } {
+        assert !row(9, 1, 0, "unsupported")
+        assert !row(1, 0, 0, "zero")
+        assert !row(2, 2, 999, "orphan")
+    }
+}
