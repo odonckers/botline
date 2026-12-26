@@ -136,13 +136,27 @@ static NSViewController *controller(NSView *v) {
     if (NSWidth(self.window.frame)<1080) { NSSplitViewItem *leading = self.split.splitViewItems.firstObject; leading.collapsed = YES; }
     self.inspector.collapsed = NO;
     if (!self.sizedChanges) {
-        NSSplitView *split = self.split.splitView;
-        [split layoutSubtreeIfNeeded];
-        CGFloat width = NSWidth(split.bounds);
-        if (width > 0) {
-            [split setPosition:width - MIN(960,MAX(380,width * 0.40)) ofDividerAtIndex:1];
-            self.sizedChanges = YES;
-        }
+        self.sizedChanges = YES;
+        // Let AppKit finish restoring the collapsed (or Machines) inspector
+        // before choosing its first Changes width. Never pin a user's divider.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.inspector.collapsed || self.inspectorTag != 30) {
+                self.sizedChanges = NO;
+                return;
+            }
+            NSSplitView *split = self.split.splitView;
+            [self.window.contentView layoutSubtreeIfNeeded];
+            CGFloat width = NSWidth(split.bounds);
+            CGFloat target = MIN(960,MAX(380,width * 0.40));
+            NSView *pane = self.inspector.viewController.view;
+            NSLayoutConstraint *initial = [pane.widthAnchor constraintEqualToConstant:target];
+            initial.priority = 999;
+            initial.active = YES;
+            [split layoutSubtreeIfNeeded];
+            initial.active = NO;
+            [split setPosition:width - target - split.dividerThickness ofDividerAtIndex:1];
+            [split layoutSubtreeIfNeeded];
+        });
     }
 }
 - (void)revealFile:(NSButton *)sender {
@@ -248,6 +262,9 @@ static NSViewController *controller(NSView *v) {
     NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:key];
     if ([key isEqual:@"destination"]) {
         item.label = @"Conversation and destination";
+        // Informational toolbar content has no target/action to validate.
+        item.autovalidates = NO;
+        item.enabled = YES;
         item.view = self.destination;
         item.visibilityPriority = NSToolbarItemVisibilityPriorityHigh;
         return item;
@@ -525,14 +542,17 @@ static NSViewController *controller(NSView *v) {
     [browse setAccessibilityLabel:slot[25]];
     LookoutArt *rail = [[LookoutArt alloc] initWithFrame:NSMakeRect(0,0,208,122)];
     NSMutableArray *railViews = [NSMutableArray arrayWithObjects:hostChip,list,nil];
-    if (rail && !empty && self.navigator.items.count < 8) {
+    if (rail && (sessionView || !empty)) {
         [railViews addObject:rail];
-        [rail.heightAnchor constraintEqualToAnchor:rail.widthAnchor multiplier:61.0/104.0].active = YES;
+        self.navigator.rail = rail;
+        self.navigator.aspect = [rail.heightAnchor constraintEqualToAnchor:rail.widthAnchor multiplier:61.0/104.0];
+        rail.hidden = YES;
         rail.played = YES;
     }
     NSStackView *bottom = [NSStackView stackViewWithViews:@[markView(23),browse,[NSView new]]];
     [railViews addObject:bottom];
     NSStackView *side = column(railViews,12);
+    self.navigator.sidebar = side;
     NSSplitViewItem *sidebar = [NSSplitViewItem sidebarWithViewController:controller(side)];
     sidebar.minimumThickness = 254;
     sidebar.maximumThickness = 410;
@@ -649,6 +669,8 @@ static NSViewController *controller(NSView *v) {
     }
     self.panel.view.hidden = YES;
     self.inspector = [NSSplitViewItem inspectorWithViewController:controller(panelContainer)];
+    // Keep the divider above the transcript and composer width preferences (749).
+    self.inspector.holdingPriority = 800;
     self.inspector.minimumThickness = 380;
     self.inspector.maximumThickness = 960;
     self.inspector.preferredThicknessFraction = 0.40;
@@ -678,6 +700,7 @@ static NSViewController *controller(NSView *v) {
     if (empty && !sessionView) sidebar.collapsed = YES;
     [w center];
     [w makeKeyAndOrderFront:nil];
+    [self.navigator scheduleRail];
     if (!empty && !receivedDisplay) {
         [doc layoutSubtreeIfNeeded];
         [doc scrollPoint:NSMakePoint(0,MAX(0,NSHeight(doc.bounds)-NSHeight(scroll.contentView.bounds)))];

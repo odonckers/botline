@@ -23,12 +23,18 @@ int main(int argc, const char **argv) {
             if (!oxi_mac_receive(text.UTF8String)) return 1;
         }
         BOOL diff = option(@"changes") || option(@"split");
-        if (diff) [liveWindow showChanges:nil];
+        if (option(@"split")) [liveWindow inspect:13];
+        if (diff) {
+            [liveWindow.window.contentView layoutSubtreeIfNeeded];
+            [liveWindow showChanges:nil];
+        }
         if (option(@"split")) {
             liveWindow.panel.mode.selectedSegment = 1;
             [liveWindow.panel update:liveWindow.panel.mode];
         }
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
+        fprintf(stderr,"App active %d, key window %d, Lookout visible %d\n",
+            [NSApp isActive],[liveWindow.window isKeyWindow],liveWindow.navigator.rail && !liveWindow.navigator.rail.hidden);
         if (diff) {
             CGFloat fraction = NSWidth(liveWindow.panel.view.bounds)/NSWidth(liveWindow.split.splitView.bounds);
             fprintf(stderr,"Changes width %.1f%%\n",fraction*100);

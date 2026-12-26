@@ -104,6 +104,10 @@ static CGFloat navScale(void) {
 @property(weak) id<OxiNavigationOwner> owner;
 @property NSInteger columns;
 @property BOOL preview;
+@property(weak) LookoutArt *rail;
+@property(weak) NSStackView *sidebar;
+@property(strong) NSLayoutConstraint *aspect;
+- (void)scheduleRail;
 - (void)reload;
 - (id)expansionKey:(NSDictionary *)r;
 @end
@@ -143,7 +147,24 @@ static CGFloat navScale(void) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resized:) name:NSViewFrameDidChangeNotification object:_scroll.contentView];
     return self;
 }
+- (void)scheduleRail {
+    if (!self.rail) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateRail) object:nil];
+    [self performSelector:@selector(updateRail) withObject:nil afterDelay:0];
+}
+- (void)updateRail {
+    // Use the full sidebar height, independent of whether the scene is visible.
+    CGFloat available = NSHeight(self.sidebar.bounds) - 60;
+    for (NSView *v in self.sidebar.arrangedSubviews)
+        if (v != self.rail && v != self.scroll) available -= NSHeight(v.frame);
+    CGFloat scene = MAX(0,NSWidth(self.sidebar.bounds)-24) * 61.0/104.0;
+    BOOL show = scene > 0 && available >= scene + MAX(280,NSHeight(self.scroll.documentView.frame));
+    if (show == self.aspect.active) return;
+    self.aspect.active = show;
+    self.rail.hidden = !show;
+}
 - (void)resized:(NSNotification *)note {
+    [self scheduleRail];
     NSInteger cols = MAX(2,MIN(5,floor(NSWidth(self.scroll.contentView.bounds)/(80*navScale()))));
     if (cols != self.columns) {
         self.columns = cols;
@@ -348,5 +369,6 @@ static CGFloat navScale(void) {
         [list.trailingAnchor constraintEqualToAnchor:doc.trailingAnchor]]];
     [doc layoutSubtreeIfNeeded];
     [doc scrollPoint:NSMakePoint(0,y)];
+    [self scheduleRail];
 }
 @end
