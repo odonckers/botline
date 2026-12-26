@@ -1,0 +1,9 @@
+Package {
+    name: "oxi"
+    ffi: .Some { value: Ffi {
+        symbols: ["oxi_display_initial", "oxi_display_utf8"]
+    } }
+    deps: [
+        Dep { name: "botlib", allow_ffi: true, source: .Git { url: "https://github.com/odonckers/botlib.git", rev: "5b728f38171bedb7a7a38d5408e177248924e066", path: "blood" } }
+    ]
+}

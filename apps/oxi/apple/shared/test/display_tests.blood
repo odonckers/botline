@@ -1,0 +1,132 @@
+namespace oxi
+
+fn screen_json(c: botlib.client.Client, s: DisplayScope) -> std.json.Value {
+    std.json.decode<std.json.Value>(display(c, s)) ?? .Null
+}
+
+// Test policy knows the meaning of the opaque refusal. No production fallback.
+fn refusal(c: botlib.client.Client, mut s: DisplayScope) -> DisplayAction {
+    let a = DisplayAction {
+        binding: display_binding(c, s), request: "r", turn: "u", option: "y",
+        details: c.pending[0].details.clone(), agent: false, label: "Deny", consequence: "Refuse this request",
+    }
+    s.actions.push(a.clone())
+    a
+}
+
+test "display projects all history and never chooses a default" {
+    let c = test_client()
+    let s = test_scope(c)
+    let v = screen_json(c, s)
+    assert botlib.text(v, "selection") == "9007199254740993"
+    assert botlib.text(v, "task") == "child"
+    assert botlib.field(v, "items").len() == 2
+    assert botlib.field(v, "items").encode().contains("Last")
+    assert botlib.field(v, "actions").len() == 0
+    assert botlib.field(v, "pending").len() == 1
+    assert botlib.field(v, "writable").as_bool() == .Some(true)
+    let a = refusal(c, mut s)
+    assert botlib.field(screen_json(c, s), "actions").len() == 1
+    s.actions.clear()
+    assert display_confirm(mut c, s, a, "revoked").is_empty()
+}
+
+test "display refuses stale identity and changed decision evidence" {
+    let c = test_client()
+    let s = test_scope(c)
+    let a = refusal(c, mut s)
+    for key in 0..18 {
+        let next = test_client()
+        let scope = s.clone()
+        match key {
+            0 => scope.peer = "other",
+            1 => scope.machine = "other",
+            2 => scope.route = "other",
+            3 => scope.selection += 1,
+            4 => scope.verified = false,
+            5 => next.epoch += 1,
+            6 => next.host.role = "observer",
+            7 => next.host.log_id = "new-log",
+            8 => next.contact.bot = "other",
+            9 => next.thread = "other",
+            10 => next.pending[0].details = "{}",
+            11 => next.pending[0].turn = "other",
+            12 => next.pending[0].id = "other",
+            13 => next.pending[0].options[1].label = "Allow",
+            14 => next.unknown = "lost",
+            15 => next.inflight = "busy",
+            16 => next.contact.task = "other",
+            _ => next.pending[0].agent = true,
+        }
+        assert botlib.field(screen_json(next, scope), "actions").len() == 0
+        assert display_confirm(mut next, scope, a, "stale").is_empty()
+    }
+}
+
+test "display sends one explicit denial and waits for server evidence" {
+    let c = test_client()
+    let s = test_scope(c)
+    let a = refusal(c, mut s)
+    let bytes = display_confirm(mut c, s, a, "deny-command")
+    let reader = botlib.Reader.new()
+    let frames = reader.read(bytes.view_of())
+    assert frames.len() == 1
+    let body = botlib.field(frames[0].value, "body")
+    let command = botlib.field(body, "command")
+    assert botlib.text(command, "request") == "r"
+    assert botlib.text(botlib.field(command, "answer"), "option") == "y"
+    assert display_confirm(mut c, s, a, "again").is_empty()
+    s.epoch = c.epoch
+    assert botlib.field(screen_json(c, s), "pending").len() == 1
+    assert botlib.field(screen_json(c, s), "resolved").len() == 0
+    apply_frame(mut c, r#"{"type":"event","subscription":1,"previous":7,"sequence":8,"body":{"kind":"thread","version":5,"event":{"type":"request_resolved","turn":"u","request":"r","resolution":{"kind":"answered","answer":{"kind":"choose","option":"y"}}}}}"#)
+    s.epoch = c.epoch
+    let v = screen_json(c, s)
+    assert botlib.field(v, "resolved").encode().contains("Deny")
+    assert botlib.field(v, "pending").len() == 0
+    assert c.turns[0].phase == "running"
+}
+
+test "display separates partial output from history and pauses on lost denial" {
+    let c = test_client()
+    let s = test_scope(c)
+    apply_frame(mut c, r#"{"type":"delta","subscription":1,"delta":{"thread":"t","item":"i","turn":"u","channel":"text","text":"partial"}}"#)
+    let v = screen_json(c, s)
+    assert botlib.field(v, "streaming").len() == 1
+    assert botlib.field(v, "items").len() == 2
+    let a = refusal(c, mut s)
+    assert !display_confirm(mut c, s, a, "unanswered").is_empty()
+    c.lost()
+    let stale = screen_json(c, s)
+    assert botlib.text(stale, "unknown") == "unanswered"
+    assert botlib.field(stale, "writable").as_bool() == .Some(false)
+    assert botlib.field(stale, "streaming").len() == 0
+    assert display_confirm(mut c, s, a, "replay").is_empty()
+}
+
+test "display rejects forged choices, duplicate IDs and a settled turn" {
+    let c = test_client()
+    let s = test_scope(c)
+    let a = refusal(c, mut s)
+    let forged = a.clone()
+    forged.option = "x"
+    assert display_confirm(mut c, s, forged, "forged").is_empty()
+    let duplicate = c.pending[0].options[1].clone()
+    c.pending[0].options.push(duplicate)
+    assert display_confirm(mut c, s, a, "duplicate").is_empty()
+    let other = test_client()
+    other.turns[0].phase = "settled"
+    assert display_confirm(mut other, s, a, "settled").is_empty()
+}
+
+test "display rejects target drift and hides another thread's content" {
+    let c = test_client()
+    let s = test_scope(c)
+    c.target = .Some(botlib.client.Target {
+        route: "elsewhere", name: "test", server: "station", log_id: "log", bot: "b", thread: "t",
+    })
+    assert botlib.field(screen_json(c, s), "items").len() == 0
+    c.target = .None
+    s.thread = "same-title-other-thread"
+    assert botlib.field(screen_json(c, s), "items").len() == 0
+}

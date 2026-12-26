@@ -1,0 +1,199 @@
+namespace oxi
+
+// The owning Blood session supplies this independently of the server's display name.
+struct DisplayScope {
+    machine: str = "",
+    peer: str = "",
+    route: str = "",
+    server: str = "",
+    log_id: str = "",
+    bot: str = "",
+    thread: str = "",
+    task: str = "",
+    selection: u64 = 0,
+    epoch: u64 = 0,
+    verified: bool = false,
+    actions: Vec<DisplayAction> = [],
+}
+
+// Only the trusted Blood policy may issue these. A label cannot authorize a choice.
+@derive(Eq, std.Json)
+struct DisplayAction {
+    binding: str,
+    request: str,
+    turn: str,
+    option: str,
+    details: str,
+    agent: bool,
+    label: str,
+    consequence: str,
+}
+
+@derive(std.Json)
+struct DisplaySnapshot {
+    v: u64 = 1,
+    verified: bool = false,
+    live: bool = false,
+    exists: bool = false,
+    writable: bool = false,
+    machine: str = "",
+    peer: str = "",
+    route: str = "",
+    server: str = "",
+    log_id: str = "",
+    role: str = "",
+    bot: str = "",
+    thread: str = "",
+    task: str = "",
+    title: str = "",
+    selection: str,
+    epoch: str,
+    sequence: str,
+    version: str,
+    inflight: str,
+    unknown: str,
+    result: str,
+    error: str,
+    items: Vec<botlib.client.Item> = [],
+    streaming: Vec<botlib.client.Item> = [],
+    turns: Vec<botlib.client.Turn> = [],
+    tasks: Vec<botlib.client.Task> = [],
+    pending: Vec<botlib.client.Pending> = [],
+    resolved: Vec<botlib.client.Resolved> = [],
+    bots: Vec<botlib.client.Bot> = [],
+    threads: Vec<botlib.client.Thread> = [],
+    projects: Vec<botlib.client.Project> = [],
+    actions: Vec<DisplayAction> = [],
+}
+
+fn display_binding(c: botlib.client.Client, s: DisplayScope) -> str {
+    // JSON tuple keeps delimiters inside opaque identifiers unambiguous.
+    let ids: Vec<str> = [
+        s.machine.clone(), s.peer.clone(), s.route.clone(), s.server.clone(), s.log_id.clone(),
+        s.bot.clone(), s.thread.clone(), s.task.clone(), "${s.selection}", "${s.epoch}",
+        "${c.sequence}", "${c.version}",
+    ]
+    std.json.encode(ids)
+}
+
+priv fn same_display(c: botlib.client.Client, s: DisplayScope) -> bool {
+    if !s.verified || !c.live || c.closed || s.selection == 0 || s.epoch != c.epoch
+        || s.machine.trim().is_empty() || s.peer.trim().is_empty() || s.route.trim().is_empty()
+        || s.server.is_empty() || s.log_id.is_empty() || s.server != c.host.server || s.log_id != c.host.log_id
+        || s.bot != c.contact.bot || s.thread != c.thread || s.task != c.contact.task
+        || (!c.route.is_empty() && c.route != s.route) { return false }
+    if c.target is .Some(t) {
+        return t.server == s.server && t.log_id == s.log_id && t.route == s.route
+            && t.bot == s.bot && t.thread == s.thread
+    }
+    true
+}
+
+priv fn display_writable(c: botlib.client.Client, s: DisplayScope) -> bool {
+    same_display(c, s) && c.exists && !c.thread.is_empty() && c.host.role == "operator"
+        && c.inflight.is_empty() && c.unknown.is_empty()
+}
+
+priv fn current_action(c: botlib.client.Client, s: DisplayScope, a: DisplayAction) -> bool {
+    if !display_writable(c, s) || a.binding != display_binding(c, s)
+        || a.turn.is_empty() || a.request.is_empty() || a.option.is_empty()
+        || a.label.trim().is_empty() || a.consequence.trim().is_empty() || a.details.is_empty() {
+        return false
+    }
+    let count: u64 = 0
+    for candidate in s.actions {
+        if candidate.request == a.request && candidate.option == a.option {
+            if candidate != a { return false }
+            count += 1
+        }
+    }
+    if count != 1 { return false }
+    let active: u64 = 0
+    for turn in c.turns {
+        if turn.id == a.turn {
+            if turn.phase != "running" || turn.interrupted { return false }
+            active += 1
+        }
+    }
+    if active != 1 { return false }
+    let matches: u64 = 0
+    for p in c.pending {
+        if p.id == a.request {
+            if p.turn != a.turn || p.details != a.details || p.agent != a.agent { return false }
+            for choice in p.options {
+                if choice.id == a.option {
+                    if choice.label != a.label { return false }
+                    matches += 1
+                }
+            }
+        }
+    }
+    matches == 1
+}
+
+fn display_confirm(mut c: botlib.client.Client, scope: DisplayScope, reviewed: DisplayAction, command: str) -> std.bytes.Bytes {
+    if !current_action(c, scope, reviewed) { return std.bytes.Bytes.new() }
+    let choice = Review {
+        selection: scope.selection, epoch: scope.epoch,
+        request: reviewed.request.clone(), option: reviewed.option.clone(),
+    }
+    confirm(mut c, scope.selection, choice, command)
+}
+
+fn display(c: botlib.client.Client, scope: DisplayScope) -> str {
+    let v = DisplaySnapshot {
+        selection: "${scope.selection}", epoch: "${c.epoch}", sequence: "${c.sequence}", version: "${c.version}",
+        inflight: c.inflight.clone(), unknown: c.unknown.clone(), result: c.result.clone(), error: c.error.clone(),
+    }
+    if same_display(c, scope) {
+        v.verified = true
+        v.live = c.live
+        v.exists = c.exists
+        v.writable = display_writable(c, scope)
+        v.machine = scope.machine.clone()
+        v.peer = scope.peer.clone()
+        v.route = scope.route.clone()
+        v.server = c.host.server.clone()
+        v.log_id = c.host.log_id.clone()
+        v.role = c.host.role.clone()
+        v.bot = c.contact.bot.clone()
+        v.thread = c.thread.clone()
+        v.task = c.contact.task.clone()
+        v.title = c.title.clone()
+        v.items = c.items.clone()
+        v.streaming = c.streaming.clone()
+        v.turns = c.turns.clone()
+        v.tasks = c.tasks.clone()
+        v.pending = c.pending.clone()
+        v.resolved = c.resolved.clone()
+        v.bots = c.bots.clone()
+        v.threads = c.threads.clone()
+        v.projects = c.projects.clone()
+        for a in scope.actions {
+            if current_action(c, scope, a) { v.actions.push(a.clone()) }
+        }
+    }
+    std.json.encode(v)
+}
+
+extern service DisplayHost {
+    fn publish(json: std.ffi.CStr) = "oxi_display_utf8"
+}
+
+fn publish_display(c: botlib.client.Client, scope: DisplayScope) -> bool needs { DisplayHost } {
+    let json = display(c, scope)
+    provide { std.mem.Arena } {
+        try {
+            DisplayHost.publish(std.ffi.CStr.from_str(json)?)
+            true
+        } catch {
+            std.Malformed { .. } => false,
+        }
+    }
+}
+
+// Optional native startup before a session exists. No fixture or implicit trust.
+@export("oxi_display_initial")
+pub fn display_initial() -> bool {
+    provide { DisplayHost } { publish_display(botlib.client.open(""), DisplayScope {}) }
+}
