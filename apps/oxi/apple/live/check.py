@@ -97,12 +97,15 @@ def exercise(stack, app, directory):
         if focused:
             last = "Token: synthetic" if sensitive else "Release checked"
             thread["items"].extend([
-                dict(id="reply", turn="u", content=dict(harness=dict(kind="text", text=last))),
+                dict(id="reply", turn="u", content=dict(harness=dict(kind="assistant_message", text=last))),
                 dict(id="tool", turn="u", content=dict(harness=dict(kind="tool", name="Internal tool")))])
         send(peer, type="snapshot", subscription=1, sequence=7, body=dict(
             kind="thread", stream=dict(id=THREAD, version=1, thread=thread)))
         event("tick")
         assert view["display"]["items"][0]["text"] == "Verify release"
+        if focused:
+            reply = view["display"]["items"][1]
+            assert reply["kind"] == "assistant_message" and reply["text"] == last
         assert "CHANGELOG.md" in view["display"]["actions"][0]["details"]
         assert view["display"]["actions"][0]["binding"] == view["binding"]
         assert view["display"]["actions"][0]["consequence"]
@@ -196,6 +199,8 @@ def exercise(stack, app, directory):
         assert row["selected"] and row["key"] == plain["key"]
         assert row["preview"] == "Release checked" and not row["tasks"]
         browse(a)
+        assert view["conversations"][1]["preview"] == "Release checked"
+        conversation(a)
         assert view["conversations"][1]["preview"] == "Release checked"
         browse(b)
         other = view["conversations"][1]

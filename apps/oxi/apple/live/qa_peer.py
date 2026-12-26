@@ -29,9 +29,9 @@ PATCH = """--- a/release.blood
 SHELL = dict(kind="shell", threads=[], bots=[
     dict(id=BOT, name="Rowan · QA demo", standing_thread=THREAD)],
     tasks=[dict(id="qa-task", bot=BOT, title="Verify release", phase="running")])
-DETAILS = dict(kind="approval", summary="QA demo · Simulate reading CHANGELOG.md once?",
-               scope="Only this demo turn. Neither choice reads a file or runs an action.",
-               options=[dict(id="deny", label="Deny"), dict(id="allow_once", label="Allow once")])
+DETAILS = dict(kind="approval", action="file_read", summary="note.txt",
+               options=[dict(id="once", label="Allow once", description="allow_once"),
+                        dict(id="reject", label="Reject", description="reject_once")])
 
 
 def history():
@@ -43,9 +43,9 @@ def history():
                 requests=[dict(id=REQUEST, turn=TURN, details=DETAILS)],
                 items=[
                     item("question", user_message=dict(text="Rowan, what changed before the release?")),
-                    item("intro", harness=dict(kind="text", text="I have a simulated two-file patch. Inspect the tool below to review it.")),
+                    item("intro", harness=dict(kind="assistant_message", text="I have a simulated two-file patch. Inspect the tool below to review it.")),
                     item(TOOL, harness=dict(kind="tool", name="QA demo · Inspect release diff")),
-                    item("notes", harness=dict(kind="text", text="The release check now depends on the notes. Would you like to simulate a one-time read? Nothing will run.")),
+                    item("notes", harness=dict(kind="assistant_message", text="QA demo · Simulate reading note.txt once? Neither choice reads a file or runs an action.")),
                 ])
 
 
@@ -109,7 +109,7 @@ def serve(peer):
                 category = "message"
             elif (command.get("type") == "answer_request" and not answered
                   and command.get("request") == REQUEST and answer.get("kind") == "choose"
-                  and answer.get("option") in ("deny", "allow_once")):
+                  and answer.get("option") in ("once", "reject")):
                 category = answer["option"]
                 answered = True
             else:
@@ -124,7 +124,7 @@ def serve(peer):
                 emit(type="request_resolved", turn=TURN, request=REQUEST,
                      resolution=dict(kind="answered", answer=dict(kind="choose", option=category)))
             emit(type="item_recorded", item=f"reply-{seq}", turn=TURN, outcome=dict(status="completed"),
-                 content=dict(kind="text", text="QA demo · Input received. No files read, commands run or permissions granted."))
+                 content=dict(kind="assistant_message", text="QA demo · Input received. No files read, commands run or permissions granted."))
 
 
 if __name__ == "__main__":
