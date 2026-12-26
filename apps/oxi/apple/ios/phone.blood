@@ -56,8 +56,7 @@ fn history(mut page: Page, items: Vec<botlib.client.Item>, activity: bool, base:
 
 fn request_field(mut page: Page, details: std.json.Value, key: str, name: str) {
     let value = botlib.text(details, key)
-    page.lines.push(Line { id: key.clone(), text: name.clone(), group: false,
-        note: if value.trim().is_empty() { "Not supplied" } else { value.clone() } })
+    if !value.trim().is_empty() { page.lines.push(Line { id: key.clone(), text: name.clone(), group: false, note: value.clone() }) }
 }
 
 // This adapter is read-only and only accepts the simulator's synthetic client.
@@ -73,11 +72,21 @@ fn phone(c: botlib.client.Client, route: u64) -> Option<Page> {
     let status = "Demo · Verified · Read only"
     let title = botlib.text(v, "title")
     if title != c.title || context.is_empty() { return .None }
-    if route == BROWSE {
-        let page = Page { title: "Machines" }
-        page.lines.push(Line { id: "machine", icon: "desktopcomputer", text: context.clone(), note: status.clone() })
-        page.lines.push(Line { id: "thread", text: c.title.clone(), group: false, icon: "bubble.left",
-            note: if c.pending.is_empty() { "Session" } else { "Request pending" }, route: THREAD })
+    // Only the simulator preview provides an example when the projection has no patch.
+    let changes = botlib.field(v, "changes")
+    let patch_data = if changes.is_null() { demo_patch() } else { changes.clone() }
+    if route == PATCH {
+        let patch = Page { title: "Changes", footer: "Only this captured patch is available. Branch and working tree changes are unavailable." }
+        patch.lines.push(Line { id: "scope", text: context.clone(), note: "Demo · Synthetic patch · Unified" })
+        patch_rows(mut patch, patch_data, true)
+        return .Some(move patch)
+    }
+    if route >= 11 && route <= 14 {
+        let rows = demo_rows(c)
+        let row = rows[route - 10]
+        let page = Page { title: row.title.clone(), footer: "Read only. This demo can’t send messages." }
+        page.lines.push(Line { id: "context", text: context.clone(), icon: "desktopcomputer", note: status.clone() })
+        page.lines.push(Line { id: row.id.clone(), text: "Assistant", note: row.preview.clone(), style: 1 })
         return .Some(move page)
     }
     // Index into this immutable simulator snapshot only. Never a command target.
@@ -108,7 +117,11 @@ fn phone(c: botlib.client.Client, route: u64) -> Option<Page> {
         request_field(mut page, details, "scope", "Scope")
         request_field(mut page, details, "recipient", "Recipient")
         request_field(mut page, details, "consequence", "Consequences")
-        page.lines.push(Line { id: "readonly", text: "Read-only demo", note: "No decision can be sent." })
+        if page.lines.len() < 7 {
+            page.lines.push(Line { id: "readonly", text: "Scope incomplete", note: "Some request details are unavailable. No decision can be sent." })
+        } else {
+            page.lines.push(Line { id: "readonly", text: "Read only", note: "No decision can be sent." })
+        }
         return .Some(move page)
     }
     if route != THREAD && route != ACTIVITY { return .None }
@@ -137,6 +150,7 @@ fn phone(c: botlib.client.Client, route: u64) -> Option<Page> {
         page.lines.push(Line { id: p.id.clone(), text: p.summary.clone(), note: "Pending request", icon: "hand.raised", style: 3,
             route: if c.pending.len() == 1 { DETAILS } else { INERT } })
     }
+    patch_rows(mut page, patch_data, false)
     .Some(move page)
 }
 
@@ -163,20 +177,22 @@ pub fn initial(scene: u64, index: u64) -> u64 {
     if scene == 4 && index == 1 { return ACTIVITY }
     if scene == 5 && index == 0 { return THREAD }
     if scene == 5 && index == 1 { return DETAILS }
+    if scene == 6 && index == 0 { return THREAD }
+    if scene == 6 && index == 1 { return PATCH }
     INERT
 }
 
 test "native routes preserve the opening message, grouped tools and pending state" {
     let .Some(p) = preview(THREAD) else { assert false; return }
-    assert p.lines.len() == 6 && p.lines[1].id == "first"
+    assert p.lines.len() == 7 && p.lines[1].id == "first"
     assert p.lines[3].group && !p.lines[4].group
     assert p.lines[4].note == "Status unknown" && p.lines[5].route == DETAILS
     assert preview(EMPTY) is .Some(empty) && empty.artwork && !empty.beacon
     assert preview(PREVIEW) is .Some(scene) && scene.beacon
     assert !p.footer.is_empty() && p.lines[1].text == "Assistant" && p.lines[2].text == "You"
     assert preview(p.lines[4].route) is .Some(tool) && tool.lines[2].note == "Unknown"
-    assert preview(DETAILS) is .Some(d) && d.lines[0].note.contains("Verified") && d.lines[3].note == "Not supplied"
-    assert preview(BROWSE) is .Some(b) && !b.lines[1].group
+    assert preview(DETAILS) is .Some(d) && d.lines[0].note.contains("Verified") && d.lines.len() == 3 && d.lines[2].id == "readonly"
+    assert preview(11) is .Some(b) && b.title == "Shortcuts"
     assert preview(EMPTY) is .Some(e) && e.lines[1].route == BROWSE
     assert preview(777) is .None
 }

@@ -19,6 +19,7 @@ BOOL checkPage(OxiPage *page, NSDictionary *projection) {
     for (NSString *key in @[@"items", @"streaming", @"pending"]) {
         for (NSDictionary *row in projection[key]) [expected addObject:row[@"id"]];
     }
+    [expected addObject:@"patch-0"];
     if (![ids isEqual:expected] || ids.count < 3 || !page.navigationItem.rightBarButtonItem) return NO;
     if (page.navigationController.viewControllers.count != 2) return NO;
     return YES;

@@ -4,7 +4,8 @@ cd "$(dirname "$0")"
 blood -V | grep '^blood 0\.0\.22 '
 mkdir -p .build
 stage=$(mktemp -d "$PWD/.build/archive.XXXXXXXX")
-cp package.blood package.lock mount.blood smoke.blood phone.blood "$stage/"
+sh stage-index.sh "$stage"
+cp package.blood package.lock mount.blood navigator.blood patch.blood smoke.blood phone.blood "$stage/"
 cp projection.blood tests/events.blood "$stage/"
 cp ../../review.blood "$stage/"
 display=${OXI_DISPLAY:-../shared/display.blood}

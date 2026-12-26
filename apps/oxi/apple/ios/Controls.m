@@ -1,3 +1,4 @@
+#import <QuartzCore/QuartzCore.h>
 #import "Artwork.h"
 #import "Controls.h"
 #import "Oxi.h"
@@ -28,6 +29,101 @@ NSDictionary *copyDisplay(void) {
     return data;
 }
 
+NSDictionary *navigationResult(NSDictionary *input) {
+    NSData *json = [NSJSONSerialization dataWithJSONObject:input options:0 error:nil];
+    pendingDisplay = nil;
+    BOOL ok = json && oxi_navigate(json.bytes, json.length);
+    uint64_t trap = blood_last_trap_code();
+    NSData *copy = [pendingDisplay dataUsingEncoding:NSUTF8StringEncoding];
+    pendingDisplay = nil;
+    if (!ok || trap || !copy) return nil;
+    return [NSJSONSerialization JSONObjectWithData:copy options:0 error:nil];
+}
+
+// UIKit handles typesetting and reflow. Blood supplies line roles and content.
+static UITableViewCell *codeLine(OxiLine *row) {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    NSArray *numbers = [row.note componentsSeparatedByString:@"|"];
+    BOOL add = row.style == 11, remove = row.style == 12, hunk = row.style == 13;
+    NSString *sign = add ? @"+" : remove ? @"−" : @" ";
+    NSString *old = numbers.firstObject, *next = numbers.lastObject;
+    NSString *gutter = [NSString stringWithFormat:@"%@%@ %@%@ %@",
+        old.length < 3 ? [@"   " substringFromIndex:old.length] : @"", old,
+        next.length < 3 ? [@"   " substringFromIndex:next.length] : @"", next, sign];
+    UILabel *left = [UILabel new], *code = [UILabel new];
+    UIFont *font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleFootnote]
+        scaledFontForFont:[UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular]];
+    left.font = code.font = font;
+    left.adjustsFontForContentSizeCategory = code.adjustsFontForContentSizeCategory = YES;
+    left.text = gutter;
+    left.textColor = UIColor.secondaryLabelColor;
+    [left setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [left setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    code.text = row.label.length ? row.label : @" ";
+    code.lineBreakMode = NSLineBreakByCharWrapping;
+    code.numberOfLines = 0;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:hunk ? @[code] : @[left, code]];
+    BOOL large = UIContentSizeCategoryIsAccessibilityCategory(cell.traitCollection.preferredContentSizeCategory);
+    stack.axis = large ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+    stack.alignment = large ? UIStackViewAlignmentFill : UIStackViewAlignmentTop;
+    stack.spacing = large ? 2 : 8;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell.contentView addSubview:stack];
+    UIView *v = cell.contentView;
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:v.leadingAnchor constant:10],
+        [stack.trailingAnchor constraintEqualToAnchor:v.trailingAnchor constant:-10],
+        [stack.topAnchor constraintEqualToAnchor:v.topAnchor constant:5],
+        [stack.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-5]
+    ]];
+    UIColor *tint = add ? UIColor.systemGreenColor : remove ? UIColor.systemRedColor : UIColor.systemBlueColor;
+    if (add || remove || hunk) cell.backgroundColor = [tint colorWithAlphaComponent:0.12];
+    cell.separatorInset = UIEdgeInsetsMake(0, 10000, 0, 0);
+    cell.accessibilityIdentifier = row.identifier;
+    cell.accessibilityLabel = [NSString stringWithFormat:@"%@ %@ %@", add ? @"Added" : remove ? @"Removed" :
+        hunk ? @"Hunk" : @"Context", gutter, code.text];
+    cell.accessibilityTraits = UIAccessibilityTraitStaticText;
+    return cell;
+}
+
+static UITableViewCell *sentMessage(OxiLine *row) {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.backgroundConfiguration = [UIBackgroundConfiguration clearConfiguration];
+    UILabel *speaker = [UILabel new], *message = [UILabel new];
+    speaker.text = row.label;
+    speaker.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    speaker.textColor = UIColor.secondaryLabelColor;
+    speaker.textAlignment = NSTextAlignmentRight;
+    message.text = row.note;
+    message.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    speaker.adjustsFontForContentSizeCategory = message.adjustsFontForContentSizeCategory = YES;
+    speaker.numberOfLines = message.numberOfLines = 0;
+    UIStackView *bubble = [[UIStackView alloc] initWithArrangedSubviews:@[speaker, message]];
+    bubble.axis = UILayoutConstraintAxisVertical;
+    bubble.spacing = 4;
+    bubble.layoutMarginsRelativeArrangement = YES;
+    bubble.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(10, 15, 12, 15);
+    bubble.backgroundColor = UIColor.tertiarySystemFillColor;
+    bubble.layer.cornerRadius = 17;
+    bubble.layer.cornerCurve = kCACornerCurveContinuous;
+    bubble.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView *v = cell.contentView;
+    [v addSubview:bubble];
+    [NSLayoutConstraint activateConstraints:@[
+        [bubble.widthAnchor constraintLessThanOrEqualToAnchor:v.widthAnchor multiplier:0.87],
+        [bubble.trailingAnchor constraintEqualToAnchor:v.trailingAnchor],
+        [bubble.topAnchor constraintEqualToAnchor:v.topAnchor constant:2],
+        [bubble.bottomAnchor constraintEqualToAnchor:v.bottomAnchor constant:-2],
+        [v.heightAnchor constraintGreaterThanOrEqualToConstant:44]
+    ]];
+    cell.accessibilityIdentifier = row.identifier;
+    cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", row.label, row.note];
+    cell.accessibilityTraits = UIAccessibilityTraitStaticText;
+    return cell;
+}
+
 @implementation OxiPage {
     NSMutableArray<NSMutableArray<OxiLine *> *> *_groups;
     uint64_t _action;
@@ -36,6 +132,7 @@ NSDictionary *copyDisplay(void) {
 }
 
 + (instancetype)pageForRoute:(uint64_t)route {
+    if (route == 2) return [OxiNavigator browser];
     NSAssert(NSThread.isMainThread, @"Main thread required");
     OxiPage *page = [[self alloc] initWithStyle:UITableViewStyleInsetGrouped];
     page->_groups = [NSMutableArray array];
@@ -126,6 +223,8 @@ NSDictionary *copyDisplay(void) {
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)path {
     OxiLine *line = _groups[path.section][path.row];
+    if (line.style >= 10) return codeLine(line);
+    if (line.style == 2) return sentMessage(line);
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"line"];
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"line"];
@@ -141,7 +240,7 @@ NSDictionary *copyDisplay(void) {
     content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     content.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
     content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
-    BOOL message = line.style == 1 || line.style == 2;
+    BOOL message = line.style == 1;
     if (message) {
         content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
         content.textProperties.color = UIColor.secondaryLabelColor;

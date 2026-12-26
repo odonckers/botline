@@ -11,7 +11,7 @@ cp Info.plist "$app/"
 sh bundle-art.sh "$app"
 plutil -lint "$app/Info.plist"
 xcrun --sdk iphonesimulator clang -isysroot "$sdk" -target arm64-apple-ios17.0-simulator \
-    -fobjc-arc -I "$stage" Host.m Controls.m Artwork.m tests/NativeChecks.m "$stage/libOxi.a" -framework UIKit -framework Foundation \
+    -fobjc-arc -I "$stage" Host.m Controls.m Navigator.m Artwork.m tests/NativeChecks.m "$stage/libOxi.a" -framework UIKit -framework Foundation \
     -framework CoreGraphics -framework QuartzCore -framework Security -o "$app/Oxi"
 xcrun vtool -show-build "$app/Oxi" | grep IOSSIMULATOR
 codesign --force --sign - --timestamp=none "$app"
@@ -43,13 +43,18 @@ capture() {
 }
 xcrun simctl ui "$id" appearance light
 capture 1 0 phone-light
+capture 11 6 changes-light
 capture 6 3 machines
 capture 7 4 activity
 capture 8 5 request
 capture 2 1 empty-light
 xcrun simctl ui "$id" appearance dark
 capture 3 0 phone-dark
+capture 12 6 changes-dark
+capture 9 3 machines-dark
 capture 4 2 beacon-ended
 xcrun simctl ui "$id" content_size accessibility-extra-extra-extra-large
 capture 5 0 phone-large
+capture 13 6 changes-large
+capture 10 3 machines-large
 echo "PASS $stage"

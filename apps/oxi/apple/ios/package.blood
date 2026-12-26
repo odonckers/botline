@@ -1,7 +1,7 @@
 Package {
     name: "oxi"
     ffi: .Some { value: Ffi {
-        symbols: ["oxi_mount", "oxi_snapshot", "oxi_display_initial", "oxi_route", "showImage:frames:offset:duration:", "NSString", "stringWithUTF8String:", "setTitle:", "oxi_display_utf8",
+        symbols: ["oxi_navigate", "oxi_mount", "oxi_snapshot", "oxi_display_initial", "oxi_route", "showImage:frames:offset:duration:", "NSString", "stringWithUTF8String:", "setTitle:", "oxi_display_utf8",
             "addText:note:identifier:section:destination:icon:style:", "setAction:destination:", "setFooter:", "title", "isEqualToString:"]
     } }
     deps: [

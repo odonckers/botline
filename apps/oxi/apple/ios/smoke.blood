@@ -37,7 +37,7 @@ test "phone keeps every event and closes stale routes" {
         c.items.push(botlib.client.Item { id: "m${i}", turn: "u", kind: "user_message", text: "Message ${i}", status: "" })
     }
     let .Some(p) = phone(c, THREAD) else { assert false; return }
-    assert p.lines.len() == 202 && p.lines[1].note == "Message 0" && p.lines[200].note == "Message 199"
+    assert p.lines.len() == 203 && p.lines[1].note == "Message 0" && p.lines[200].note == "Message 199"
     assert p.lines[201].route == DETAILS
     assert phone(c, INERT) is .None
     c.lost()
