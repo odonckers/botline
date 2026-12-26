@@ -67,6 +67,44 @@ BOOL checkPage(OxiPage *page, NSDictionary *projection) {
     return YES;
 }
 
+// Replay the mounted label's paragraph rules in TextKit at a width where
+// character wrapping previously left a semicolon by itself. No inserted breaks.
+static BOOL checkCodeWrap(UILabel *label, NSString *literal, NSArray<NSString *> *units,
+                          NSMutableString *log) {
+    if (![label.text isEqual:literal] || label.lineBreakMode != NSLineBreakByWordWrapping ||
+        label.adjustsFontSizeToFitWidth || label.numberOfLines) return NO;
+    NSDictionary *attributes = @{NSFontAttributeName:label.font};
+    CGFloat width = [@"0" sizeWithAttributes:attributes].width * 14.25;
+    NSString *longToken = @"oneUnbrokenIdentifierBeyondTheViewport";
+    for (NSString *sample in @[literal, longToken]) {
+        NSMutableDictionary *style = [[label.attributedText attributesAtIndex:0 effectiveRange:NULL] mutableCopy];
+        style[NSFontAttributeName] = label.font;
+        NSTextStorage *storage = [[NSTextStorage alloc] initWithString:sample attributes:style];
+        NSLayoutManager *layout = [NSLayoutManager new];
+        NSTextContainer *box = [[NSTextContainer alloc] initWithSize:CGSizeMake(width, CGFLOAT_MAX)];
+        box.lineFragmentPadding = 0;
+        box.lineBreakMode = label.lineBreakMode;
+        [layout addTextContainer:box];
+        [storage addLayoutManager:layout];
+        NSMutableArray<NSString *> *lines = [NSMutableArray array];
+        [layout enumerateLineFragmentsForGlyphRange:NSMakeRange(0, layout.numberOfGlyphs)
+            usingBlock:^(CGRect rect, CGRect used, NSTextContainer *container, NSRange glyphs, BOOL *stop) {
+                NSRange chars = [layout characterRangeForGlyphRange:glyphs actualGlyphRange:NULL];
+                [lines addObject:[sample substringWithRange:chars]];
+            }];
+        if (lines.count < 2 || ![[lines componentsJoinedByString:@""] isEqual:sample] ||
+            [layout usedRectForTextContainer:box].size.width > width + 1) return NO;
+        if ([sample isEqual:longToken]) continue;
+        [log appendFormat:@"14 columns %@\n", [lines componentsJoinedByString:@" | "]];
+        for (NSString *unit in units) {
+            BOOL intact = NO;
+            for (NSString *line in lines) if ([line containsString:unit]) intact = YES;
+            if (!intact) return NO;
+        }
+    }
+    return YES;
+}
+
 // Check actual displayed cells, never data-source stand-ins. This is the UIKit
 // side of the check. Compare the ordered transcript with VoiceOver on the Mac.
 void checkDetails(OxiPage *page, NSInteger mode, NSInteger run) {
@@ -102,6 +140,10 @@ void checkDetails(OxiPage *page, NSInteger mode, NSInteger run) {
                 UITableViewCell *cell = [table cellForRowAtIndexPath:index];
                 // Check the real viewport after scrolling each detail row into view.
                 ok &= table.clipsToBounds && CGRectGetMinY(table.frame) >= page.view.safeAreaInsets.top - 1;
+                if (cell && CGRectIsEmpty(cell.accessibilityFrame))
+                    [log appendFormat:@"Empty AX frame %@, mounted %d, element %d, bounds %@\n",
+                        cell.accessibilityIdentifier, cell.window != nil, cell.isAccessibilityElement,
+                        NSStringFromCGRect(cell.bounds)];
                 BOOL exposed = cell.window && [table.visibleCells containsObject:cell] && cell.isAccessibilityElement &&
                     !CGRectIsEmpty(cell.accessibilityFrame) && (cell.accessibilityTraits & UIAccessibilityTraitStaticText) &&
                     !(cell.accessibilityTraits & UIAccessibilityTraitButton);
@@ -110,6 +152,10 @@ void checkDetails(OxiPage *page, NSInteger mode, NSInteger run) {
                 if ([cell.accessibilityIdentifier hasPrefix:@"diff-"] &&
                     UIContentSizeCategoryIsAccessibilityCategory(table.traitCollection.preferredContentSizeCategory)) {
                     UILabel *source = (UILabel *)[cell viewWithTag:8126];
+                    if ([cell.accessibilityIdentifier isEqual:@"diff-0-2"])
+                        ok &= checkCodeWrap(source, @"  width: 680px;", @[@"width:", @"680px;"], log);
+                    if ([cell.accessibilityIdentifier isEqual:@"diff-0-11"])
+                        ok &= checkCodeWrap(source, @"  overflow-wrap: anywhere;", @[@"overflow-", @"wrap:", @"anywhere;"], log);
                     CGRect box = [source convertRect:source.bounds toView:cell.contentView];
                     CGSize need = [source sizeThatFits:CGSizeMake(box.size.width, CGFLOAT_MAX)];
                     if (!source || source.numberOfLines || CGRectIsEmpty(box) ||

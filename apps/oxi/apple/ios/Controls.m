@@ -64,10 +64,18 @@ static UITableViewCell *codeLine(OxiLine *row, BOOL large) {
     code.text = row.label.length ? row.label : @" ";
     UIView *source = code;
     if (large) {
-        // Keep the gutter above the source. Wrap literal code, but break a
-        // hunk at range boundaries so the paired delimiters stay together.
+        // Use native space and hyphen boundaries before falling back to
+        // grapheme breaks for an oversized token. Never edit the literal.
         code.numberOfLines = 0;
-        code.lineBreakMode = hunk ? NSLineBreakByWordWrapping : NSLineBreakByCharWrapping;
+        code.lineBreakMode = NSLineBreakByWordWrapping;
+        code.lineBreakStrategy = NSLineBreakStrategyNone;
+        NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
+        paragraph.lineBreakMode = code.lineBreakMode;
+        paragraph.lineBreakStrategy = code.lineBreakStrategy;
+        paragraph.usesDefaultHyphenation = NO;
+        paragraph.hyphenationFactor = 0;
+        code.attributedText = [[NSAttributedString alloc] initWithString:code.text
+            attributes:@{NSParagraphStyleAttributeName:paragraph}];
         [code setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         [code setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     } else {
