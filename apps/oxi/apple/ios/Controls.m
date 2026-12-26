@@ -145,6 +145,14 @@ static UITableViewCell *sentMessage(OxiLine *row) {
     NSString *_draftKey;
     UIStackView *_composer;
     UITextView *_editor;
+    UIButton *_done;
+}
+
+- (instancetype)initWithStyle:(UITableViewStyle)style {
+    if ((self = [super initWithNibName:nil bundle:nil])) {
+        _tableView = [[UITableView alloc] initWithFrame:CGRectZero style:style];
+    }
+    return self;
 }
 
 + (instancetype)pageForRoute:(uint64_t)route {
@@ -191,49 +199,52 @@ static UITableViewCell *sentMessage(OxiLine *row) {
 }
 
 // The immutable Blood page owns one editor. No defaults, restoration or send path.
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    if (!_draftKey.length) return;
-    if (!_composer) {
-        UILabel *notice = [UILabel new];
-        notice.text = _footer;
-        notice.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
-        notice.adjustsFontForContentSizeCategory = YES;
-        notice.textColor = UIColor.secondaryLabelColor;
-        notice.numberOfLines = 0;
-        _editor = [UITextView new];
-        _editor.accessibilityLabel = _footer;
-        _editor.accessibilityIdentifier = @"local-draft";
-        _editor.tag = 8124;
-        _editor.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-        _editor.adjustsFontForContentSizeCategory = YES;
-        _editor.autocorrectionType = UITextAutocorrectionTypeNo;
-        _editor.spellCheckingType = UITextSpellCheckingTypeNo;
-        _editor.backgroundColor = UIColor.tertiarySystemFillColor;
-        _editor.layer.cornerRadius = 12;
-        _editor.textContainerInset = UIEdgeInsetsMake(8, 7, 8, 7);
-        [_editor.heightAnchor constraintEqualToConstant:ceil(MAX(50, _editor.font.lineHeight + 18))].active = YES;
-        UIToolbar *bar = [UIToolbar new];
-        bar.items = @[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],
-                      [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeKeyboard)]];
-        [bar sizeToFit];
-        _editor.inputAccessoryView = bar;
-        _composer = [[UIStackView alloc] initWithArrangedSubviews:@[notice, _editor]];
-        _composer.axis = UILayoutConstraintAxisVertical;
-        _composer.spacing = 6;
-        _composer.layoutMarginsRelativeArrangement = YES;
-        _composer.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(9, 12, 10, 12);
-        _composer.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-        _composer.layer.cornerRadius = 18;
-        _composer.layer.cornerCurve = kCACornerCurveContinuous;
-        _composer.layer.shadowOpacity = 0.10;
-        _composer.layer.shadowRadius = 8;
-        _composer.layer.shadowOffset = CGSizeMake(0, 2);
-        _composer.translatesAutoresizingMaskIntoConstraints = NO;
-        self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+- (void)installComposer {
+    UILabel *notice = [UILabel new];
+    notice.text = _footer;
+    notice.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    notice.adjustsFontForContentSizeCategory = YES;
+    notice.textColor = UIColor.secondaryLabelColor;
+    notice.numberOfLines = 0;
+    _editor = [UITextView new];
+    _editor.accessibilityLabel = _footer;
+    _editor.accessibilityIdentifier = @"local-draft";
+    _editor.tag = 8124;
+    _editor.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    _editor.adjustsFontForContentSizeCategory = YES;
+    _editor.autocorrectionType = UITextAutocorrectionTypeNo;
+    _editor.spellCheckingType = UITextSpellCheckingTypeNo;
+    _editor.backgroundColor = UIColor.tertiarySystemFillColor;
+    _editor.layer.cornerRadius = 12;
+    _editor.textContainerInset = UIEdgeInsetsMake(8, 7, 8, 7);
+    [_editor.heightAnchor constraintEqualToConstant:ceil(MAX(50, _editor.font.lineHeight + 18))].active = YES;
+    _done = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_done setImage:[UIImage systemImageNamed:@"keyboard.chevron.compact.down"] forState:UIControlStateNormal];
+    _done.accessibilityLabel = @"Dismiss keyboard";
+    [_done addTarget:self action:@selector(closeKeyboard) forControlEvents:UIControlEventTouchUpInside];
+    NSLayoutConstraint *tapWidth = [_done.widthAnchor constraintEqualToConstant:44];
+    tapWidth.priority = UILayoutPriorityDefaultHigh;
+    tapWidth.active = YES;
+    _done.hidden = YES;
+    for (NSNotificationName name in @[UITextViewTextDidBeginEditingNotification, UITextViewTextDidEndEditingNotification]) {
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(editingChanged:) name:name object:_editor];
     }
-    UIView *container = self.navigationController.view;
-    if (_composer.superview == container) return;
+    UIStackView *input = [[UIStackView alloc] initWithArrangedSubviews:@[_editor, _done]];
+    input.spacing = 4;
+    _composer = [[UIStackView alloc] initWithArrangedSubviews:@[notice, input]];
+    _composer.axis = UILayoutConstraintAxisVertical;
+    _composer.spacing = 6;
+    _composer.layoutMarginsRelativeArrangement = YES;
+    _composer.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(9, 12, 10, 12);
+    _composer.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    _composer.layer.cornerRadius = 18;
+    _composer.layer.cornerCurve = kCACornerCurveContinuous;
+    _composer.layer.shadowOpacity = 0.10;
+    _composer.layer.shadowRadius = 8;
+    _composer.layer.shadowOffset = CGSizeMake(0, 2);
+    _composer.translatesAutoresizingMaskIntoConstraints = NO;
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    UIView *container = self.view;
     [container addSubview:_composer];
     [NSLayoutConstraint activateConstraints:@[
         [_composer.leadingAnchor constraintEqualToAnchor:container.safeAreaLayoutGuide.leadingAnchor constant:12],
@@ -242,20 +253,24 @@ static UITableViewCell *sentMessage(OxiLine *row) {
     ]];
 }
 
+- (void)editingChanged:(NSNotification *)event {
+    _done.hidden = [event.name isEqual:UITextViewTextDidEndEditingNotification];
+}
+
 - (void)closeKeyboard { [_editor resignFirstResponder]; }
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     [self closeKeyboard];
-    [_composer removeFromSuperview];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    if (_composer.superview) {
-        CGFloat inset = ceil(_composer.bounds.size.height) + 14;
-        if (self.additionalSafeAreaInsets.bottom != inset)
-            self.additionalSafeAreaInsets = UIEdgeInsetsMake(0, 0, inset, 0);
+    if (_composer) {
+        // Let a downward drag cross the composer before it reaches the keyboard.
+        CGFloat padding = ceil(_composer.bounds.size.height) + 12;
+        if (self.view.keyboardLayoutGuide.keyboardDismissPadding != padding)
+            self.view.keyboardLayoutGuide.keyboardDismissPadding = padding;
     }
     if (!_art) return;
     CGSize size = self.tableView.bounds.size;
@@ -273,6 +288,21 @@ static UITableViewCell *sentMessage(OxiLine *row) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    // Give the transcript a real viewport. Neither the keyboard nor the composer
+    // overlays rows, even during an interactive drag or a navigation transition.
+    self.view.backgroundColor = _tableView.backgroundColor;
+    _tableView.translatesAutoresizingMaskIntoConstraints = NO;
+    _tableView.dataSource = self;
+    _tableView.delegate = self;
+    [self.view addSubview:_tableView];
+    if (_draftKey.length) [self installComposer];
+    [NSLayoutConstraint activateConstraints:@[
+        [_tableView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [_tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [_tableView.bottomAnchor constraintEqualToAnchor:(_composer ? _composer.topAnchor : self.view.bottomAnchor)
+                                               constant:_composer ? -6 : 0]
+    ]];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 64;
     self.tableView.cellLayoutMarginsFollowReadableWidth = YES;

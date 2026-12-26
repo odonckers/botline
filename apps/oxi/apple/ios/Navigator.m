@@ -208,6 +208,7 @@ static NSString *summary(NSDictionary *row) {
     config.textProperties.lineBreakMode = NSLineBreakByWordWrapping;
     config.secondaryTextProperties.lineBreakMode = NSLineBreakByWordWrapping;
     config.prefersSideBySideTextAndSecondaryText = NO;
+    UIButton *disclosure = nil;
     config.text = row[@"title"];
     config.textProperties.font = [UIFont preferredFontForTextStyle:task ? UIFontTextStyleSubheadline : UIFontTextStyleHeadline];
     config.textProperties.numberOfLines = 0;
@@ -216,6 +217,16 @@ static NSString *summary(NSDictionary *row) {
     config.secondaryTextProperties.color = UIColor.secondaryLabelColor;
     config.secondaryTextProperties.font = [UIFont preferredFontForTextStyle:task ? UIFontTextStyleFootnote : UIFontTextStyleSubheadline];
     config.textToSecondaryTextVerticalPadding = 3;
+    if (large) {
+        NSMutableParagraphStyle *words = [NSMutableParagraphStyle new];
+        words.lineBreakMode = NSLineBreakByWordWrapping;
+        words.lineBreakStrategy = NSLineBreakStrategyNone;
+        words.hyphenationFactor = 0;
+        words.usesDefaultHyphenation = NO;
+        NSDictionary *style = @{NSParagraphStyleAttributeName:words};
+        config.attributedText = [[NSAttributedString alloc] initWithString:row[@"title"] attributes:style];
+        config.secondaryAttributedText = [[NSAttributedString alloc] initWithString:summary(row) ?: @"" attributes:style];
+    }
     if (task) {
         config.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(6, large ? 12 : 68, 6, 16);
         config.image = [UIImage systemImageNamed:[row[@"status"] isEqual:@"completed"] ? @"checkmark.circle" : @"circle"];
@@ -231,10 +242,33 @@ static NSString *summary(NSDictionary *row) {
             [button addAction:toggle forControlEvents:UIControlEventTouchUpInside];
             button.frame = CGRectMake(0, 0, 44, 44);
             button.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", toggle.title, row[@"title"]];
-            cell.accessoryView = button;
+            if (large) disclosure = button;
+            else cell.accessoryView = button;
         }
     }
-    cell.contentConfiguration = config;
+    if (disclosure) {
+        UIListContentView *text = [[UIListContentView alloc] initWithConfiguration:config];
+        text.isAccessibilityElement = YES;
+        text.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", row[@"title"], summary(row)];
+        text.accessibilityTraits = UIAccessibilityTraitButton | (selected ? UIAccessibilityTraitSelected : 0);
+        cell.isAccessibilityElement = NO;
+        UIView *v = cell.contentView;
+        text.translatesAutoresizingMaskIntoConstraints = disclosure.translatesAutoresizingMaskIntoConstraints = NO;
+        [v addSubview:text];
+        [v addSubview:disclosure];
+        [NSLayoutConstraint activateConstraints:@[
+            [text.leadingAnchor constraintEqualToAnchor:v.leadingAnchor],
+            [text.trailingAnchor constraintEqualToAnchor:v.trailingAnchor],
+            [text.topAnchor constraintEqualToAnchor:v.topAnchor],
+            [text.bottomAnchor constraintEqualToAnchor:disclosure.topAnchor],
+            [disclosure.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+            [disclosure.leadingAnchor constraintEqualToAnchor:v.leadingAnchor],
+            [disclosure.trailingAnchor constraintEqualToAnchor:v.trailingAnchor],
+            [disclosure.bottomAnchor constraintEqualToAnchor:v.bottomAnchor]
+        ]];
+    } else {
+        cell.contentConfiguration = config;
+    }
     cell.backgroundColor = selected ? UIColor.secondarySystemBackgroundColor : UIColor.systemBackgroundColor;
     cell.accessibilityTraits = task ? UIAccessibilityTraitStaticText : UIAccessibilityTraitButton;
     if (selected) cell.accessibilityTraits |= UIAccessibilityTraitSelected;

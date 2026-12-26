@@ -59,6 +59,13 @@ if [[ $(cat "$data/tmp/draft-14") == keyboard ]]; then
 else
     echo "Draft focused, software keyboard not shown. Keyboard evidence skipped." >&2
 fi
+if [[ ${OXI_INSPECT:-0} == 1 ]]; then
+    open -a Simulator --args -CurrentDeviceUDID "$id"
+    echo "Disposable Oxi smoke $$ ($id). Check scrolling and interactive keyboard dismissal."
+    echo "Return to capture the current screen and continue, or Ctrl-C to clean up."
+    read -r
+    xcrun simctl io "$id" screenshot "$stage/inspection.png"
+fi
 capture 2 1 empty-light
 xcrun simctl ui "$id" appearance dark
 capture 3 0 phone-dark
