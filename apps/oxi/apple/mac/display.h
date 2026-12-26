@@ -95,19 +95,21 @@ static void mountDisplay(void) {
     for (NSString *key in @[@"items",@"streaming"]) {
         for (NSDictionary *item in d[key]) {
             NSString *kind = field(item,@"kind");
-            NSString *line = joined(@[kind,field(item,@"status")]);
+            NSString *status = field(item,@"status");
+            NSString *role = [kind isEqual:@"text"] ? @"Assistant" :
+                [kind isEqual:@"user_message"] ? @"You" : kind.capitalizedString;
+            NSString *line = [status isEqual:@"completed"] ? role : joined(@[role,status]);
             NSString *body = field(item,@"text");
             BOOL tool = [kind isEqual:@"command"] || [kind isEqual:@"tool"];
             PreviewRow *row = appendView(tool ? 5 : 4,nil,[NSString stringWithFormat:@"%@\n%@",line,body]);
+            row.messageKind = kind;
+            if (tool) {
+                NSString *name = [body componentsSeparatedByString:@"\n"].firstObject;
+                row.text = [NSString stringWithFormat:@"%@    ·    %@\n%@",
+                    name.length && name.length <= 60 ? name : role,status,[body isEqual:name] && name.length <= 60 ? @"" : body];
+            }
             if (tool && [key isEqual:@"items"]) row.outputID = field(item,@"id");
         }
-    }
-    for (NSDictionary *p in d[@"pending"]) {
-        appendView(4,nil,[NSString stringWithFormat:@"%@\n%@",field(p,@"summary"),field(p,@"details")]);
-    }
-    for (NSDictionary *a in d[@"actions"]) {
-        // Labels and consequences only. No button can send a decision from this host.
-        appendView(4,nil,joined(@[field(a,@"label"),field(a,@"consequence")]));
     }
     for (NSDictionary *r in d[@"resolved"]) {
         appendView(4,nil,joined(@[field(r,@"resolution"),field(r,@"label"),field(r,@"answer")]));

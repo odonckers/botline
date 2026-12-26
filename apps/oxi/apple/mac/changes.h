@@ -15,7 +15,7 @@ static NSArray *patchFiles(NSDictionary *patch) {
 static NSTextField *codeLabel(NSString *value) {
     NSTextField *field = label(value,NSFontTextStyleBody);
     field.font = [NSFont monospacedSystemFontOfSize:13*navScale() weight:NSFontWeightRegular];
-    field.lineBreakMode = NSLineBreakByCharWrapping;
+    field.lineBreakMode = NSLineBreakByWordWrapping;
     return field;
 }
 static NSView *codeLine(NSDictionary *line, NSInteger side, BOOL wrap) {
@@ -116,7 +116,11 @@ static NSView *codeLine(NSDictionary *line, NSInteger side, BOOL wrap) {
     self.tabs.selectedSegment = sender.indexOfSelectedItem-1;
     [self refresh];
 }
-- (void)update:(id)sender { [self refresh]; }
+- (void)update:(id)sender {
+    if (sender == self.mode)
+        self.wrap.state = self.mode.selectedSegment ? NSControlStateValueOff : NSControlStateValueOn;
+    [self refresh];
+}
 - (void)fold:(NSButton *)sender {
     if ([self.folded containsIndex:sender.tag]) [self.folded removeIndex:sender.tag];
     else [self.folded addIndex:sender.tag];

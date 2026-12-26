@@ -53,6 +53,7 @@ static NSStackView *column(NSArray<NSView *> *views, CGFloat inset) {
 #import "controls.h"
 #import "navigator.h"
 #import "changes.h"
+#import "requests.h"
 
 static NSViewController *controller(NSView *v) {
     NSViewController *vc = [NSViewController new];
@@ -65,6 +66,7 @@ static NSViewController *controller(NSView *v) {
 @property(strong) NSSplitViewController *split;
 @property(strong) NSSplitViewItem *inspector;
 @property(strong) OxiPatchPanel *panel;
+@property BOOL sizedChanges;
 @property(strong) NSView *info;
 - (void)showChanges:(id)sender;
 @property(strong) NSTextField *heading, *detail, *status, *taskTitle, *identity, *trust;
@@ -133,6 +135,15 @@ static NSViewController *controller(NSView *v) {
     self.panel.view.hidden = NO;
     if (NSWidth(self.window.frame)<1080) { NSSplitViewItem *leading = self.split.splitViewItems.firstObject; leading.collapsed = YES; }
     self.inspector.collapsed = NO;
+    if (!self.sizedChanges) {
+        NSSplitView *split = self.split.splitView;
+        [split layoutSubtreeIfNeeded];
+        CGFloat width = NSWidth(split.bounds);
+        if (width > 0) {
+            [split setPosition:width - MIN(960,MAX(380,width * 0.40)) ofDividerAtIndex:1];
+            self.sizedChanges = YES;
+        }
+    }
 }
 - (void)revealFile:(NSButton *)sender {
     if (sender.window != self.window || sender.tag < 0 || sender.tag >= patchFiles([self patch]).count) return;
@@ -340,13 +351,16 @@ static NSViewController *controller(NSView *v) {
         [stream addObject:bubble([slot[32] substringFromIndex:6],NO)];
         [stream addObject:bubble([slot[33] substringFromIndex:6],NO)];
     }
+    BOOL assistant = NO;
     for (PreviewRow *r in ordered) {
         if (alternate || [self diffExample]) break;
         if (r.kind == 4) {
             NSRange split = [r.text rangeOfString:@"\n"];
-            BOOL user = receivedDisplay ? [r.text hasPrefix:@"user_message\n"] : r == byID[@8];
+            BOOL user = receivedDisplay ? [r.messageKind isEqual:@"user_message"] : r == byID[@8];
             if (stream.count) [stream addObject:space(4)];
-            if (split.location != NSNotFound && !user) {
+            BOOL continued = assistant && [r.messageKind isEqual:@"text"] && [r.text hasPrefix:@"Assistant\n"];
+            assistant = [r.messageKind isEqual:@"text"];
+            if (split.location != NSNotFound && !user && !continued) {
                 NSString *name = [r.text substringToIndex:split.location];
                 if (receivedDisplay && [name isEqual:@"text"]) name = @"Assistant";
                 NSTextField *speaker = label(name,NSFontTextStyleHeadline);
@@ -356,6 +370,8 @@ static NSViewController *controller(NSView *v) {
                 byline.spacing = 12;
                 [stream addObject:byline];
             }
+            if (user && [r.text hasPrefix:@"You  ·  "])
+                [stream addObject:label([r.text substringToIndex:split.location],NSFontTextStyleCallout)];
             [stream addObject:bubble(split.location == NSNotFound ? r.text :
                 [r.text substringFromIndex:NSMaxRange(split)],user)];
         }
@@ -392,7 +408,7 @@ static NSViewController *controller(NSView *v) {
                 NSRange separator = [r.text rangeOfString:@"\n"];
                 if (separator.location != NSNotFound) detail = [r.text substringFromIndex:NSMaxRange(separator)];
             }
-            NSString *summary = receivedDisplay && detail.length ? [r.text componentsSeparatedByString:@"\n"].firstObject : r.text;
+            NSString *summary = receivedDisplay ? [r.text componentsSeparatedByString:@"\n"].firstObject : r.text;
             [stream addObject:toolRow(summary,symbol,color,detail)];
             if (r.outputID.length && inspectable(sessionView,r.outputID)) {
                 NSButton *capture = eventButton(self,@"Inspect output",@"output",@{@"item":r.outputID});
@@ -427,28 +443,15 @@ static NSViewController *controller(NSView *v) {
             [stream addObject:insetRow(request)];
         }
     }
+    for (NSDictionary *pending in displayV1[@"pending"])
+        [stream addObject:requestCard(self,pending)];
     if (sessionView) {
-        for (NSDictionary *action in displayV1[@"actions"]) {
-            NSString *request = field(action,@"request"), *choice = field(action,@"option");
-            if (!request.length || !choice.length || !field(action,@"label").length) continue;
-            BOOL reviewing = [sessionView[@"review"] length] != 0;
-            if (reviewing && (![request isEqual:sessionView[@"request"]] || ![choice isEqual:sessionView[@"option"]])) continue;
-            NSMutableArray *parts = [NSMutableArray arrayWithObjects:label(slot[14],NSFontTextStyleHeadline),
-                label(field(action,@"details"),NSFontTextStyleBody),label(field(action,@"consequence"),NSFontTextStyleBody),nil];
-            NSDictionary *extra = @{@"request":request,@"option":choice};
-            if (reviewing) {
-                extra = @{@"request":request,@"option":choice,@"review":sessionView[@"review"]};
-                [parts addObject:eventButton(self,@"Back",@"back",extra)];
-            }
-            NSString *title = [NSString stringWithFormat:@"%@ %@",reviewing ? @"Confirm" : @"Review",action[@"label"]];
-            NSButton *pick = eventButton(self,title,reviewing ? @"confirm" : @"choose",extra);
-            pick.enabled = writing();
-            [parts addObject:pick];
-            [stream addObject:insetRow(column(parts,12))];
-        }
-        for (NSString *key in @[@"error",@"result",@"unknown",@"inflight"]) {
-            if ([displayV1[key] length]) [stream addObject:label(joined(@[key,displayV1[key]]),NSFontTextStyleBody)];
-        }
+        for (NSString *key in @[@"error",@"result"])
+            if ([displayV1[key] length]) [stream addObject:label(displayV1[key],NSFontTextStyleBody)];
+        if ([displayV1[@"unknown"] length])
+            [stream addObject:label(@"Outcome unknown. Check the session before retrying.",NSFontTextStyleBody)];
+        else if ([displayV1[@"inflight"] length])
+            [stream addObject:label(@"Waiting for a response…",NSFontTextStyleBody)];
     }
     if (!stream.count && writing() && [displayV1[@"exists"] boolValue]) {
         NSTextField *prompt = label(@"What would you like to work on?",NSFontTextStyleTitle2);
@@ -682,7 +685,6 @@ static NSViewController *controller(NSView *v) {
     if (!empty) [self.split.splitView setPosition:MAX(276,NSWidth(w.frame)*0.21) ofDividerAtIndex:0];
     if ([self diffExample]) {
         [self showChanges:nil];
-        [self.split.splitView setPosition:MAX(670,NSWidth(w.frame)*0.60) ofDividerAtIndex:1];
     }
     if (!empty) [w makeFirstResponder:self.navigator.machine];
     if (sessionView && ![sessionView[@"online"] boolValue]) [self inspect:13];
