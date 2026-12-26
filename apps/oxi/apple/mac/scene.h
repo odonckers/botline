@@ -3,7 +3,11 @@ static BOOL option(NSString *name) {
     return [NSProcessInfo.processInfo.arguments containsObject:name];
 }
 static id artwork(NSString *filename, size_t width, size_t height) {
+#ifdef OXI_KEY_QA
+    NSString *path = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:filename];
+#else
     NSString *path = [NSProcessInfo.processInfo.environment[@"OXI_ART"] stringByAppendingPathComponent:filename];
+#endif
     if (!path) return nil;
     NSImage *image = [[NSImage alloc] initWithContentsOfFile:path];
     CGImageRef pixels = [image CGImageForProposedRect:NULL context:nil hints:nil];
@@ -16,60 +20,53 @@ static void pixelLayer(CALayer *layer, id image) {
     layer.minificationFilter = kCAFilterNearest;
     layer.magnificationFilter = kCAFilterNearest;
 }
+#import "ember.h"
+// Source coordinates, top down. The two sky openings follow the eclipse
+// and beacon. A broken shoreline tapers into the reflection on the left.
+static double lookoutCoverage(double u,double v) {
+    double eclipse=1-hypot((u-.255)/.225,(v-.327)/.31);
+    double beacon=1-hypot((u-.723)/.103,(v-.278)/.266);
+    double tower=1-hypot((u-.68)/.24,(v-.44)/.312);
+    double shore=1-hypot((u-.493)/.494,(v-.515+.048*sin(9*u))/.209);
+    double water=1-hypot((u-.284-.065*sin(7*v))/.238,(v-.673)/.284);
+    double beam=1-hypot((u-.448)/.155,(v-.355)/.105);
+    double edge=fmax(beam,fmax(fmax(eclipse,beacon),fmax(tower,fmax(shore,water))));
+    double grain=.045*sin(42*u+9*v)+.032*sin(57*v-13*u)+.025*cos(93*u+17*v);
+    double rim=emberEase((fmin(u,1-u)-.012)/.065);
+    return rim*emberEase((edge+grain+.045)/.30);
+}
 @interface LookoutArt : NSView
-@property(strong) CALayer *beacon;
-@property(strong) CALayer *scene;
-@property BOOL played;
+@property(strong) id still;
 @end
 @implementation LookoutArt
 - (instancetype)initWithFrame:(NSRect)rect {
     self = [super initWithFrame:rect];
     if (!self) return nil;
-    id still = artwork(@"Oxi.png",832,488);
-    if (!still) return nil;
-    self.wantsLayer = YES;
-    self.scene = [CALayer layer];
-    pixelLayer(self.scene,still);
-    [self.layer addSublayer:self.scene];
-    self.beacon = [CALayer layer];
-    pixelLayer(self.beacon,nil);
-    [self.layer addSublayer:self.beacon];
+    _still = artwork(@"Oxi.png",832,488);
+    if (!_still) return nil;
     [self setAccessibilityElement:NO];
-    [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(stop:)
-        name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stop:)
-        name:NSApplicationDidResignActiveNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(play:)
-        name:NSApplicationDidBecomeActiveNotification object:nil];
     return self;
 }
-- (void)layout {
-    [super layout];
-    CGFloat scale = MIN(NSWidth(self.bounds)/832,NSHeight(self.bounds)/488);
-    CGFloat x = (NSWidth(self.bounds)-832*scale)/2, y = (NSHeight(self.bounds)-488*scale)/2;
-    self.scene.frame = CGRectMake(x,y,832*scale,488*scale);
-    self.beacon.frame = CGRectMake(x+560*scale,y+392*scale,96*scale,96*scale);
-}
-- (void)viewDidHide { [super viewDidHide]; [self stop:nil]; }
-- (void)viewDidMoveToWindow {
-    [super viewDidMoveToWindow];
-    if (!self.window) [self stop:nil];
-}
-- (void)stop:(NSNotification *)note { [self.beacon removeAllAnimations]; }
-- (void)play:(NSNotification *)note {
-    if (self.played || !self.window.visible || self.hiddenOrHasHiddenAncestor) return;
-    self.played = YES;
-    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || option(@"--capture") || option(@"--snapshot-dir")) return;
-    NSMutableArray *frames = [NSMutableArray new];
-    for (NSNumber *index in @[@0,@1,@2,@3,@2,@1]) {
-        id frame = artwork([NSString stringWithFormat:@"beacon-%@.png",index],96,96);
-        if (!frame) return;
-        [frames addObject:frame];
+- (void)drawRect:(NSRect)dirty {
+    CGContextRef c=NSGraphicsContext.currentContext.CGContext;
+    CGContextSaveGState(c);
+    CGContextSetInterpolationQuality(c,kCGInterpolationNone);
+    CGContextSetShouldAntialias(c,false);
+    CGFloat w=NSWidth(self.bounds),h=NSHeight(self.bounds);
+    for (int y=0;y<h;y+=2) {
+        int left=-1;
+        for (int x=0;x<=w+1;x+=2) {
+            double u=(x+1)/w, v=1-(y+1)/h;
+            BOOL keep=x<w && emberNoise(x,y)<lookoutCoverage(u,v);
+            if (keep && left<0) left=x;
+            if (!keep && left>=0) {
+                CGContextAddRect(c,CGRectMake(left,y,x-left,2));
+                left=-1;
+            }
+        }
     }
-    CAKeyframeAnimation *a = [CAKeyframeAnimation animationWithKeyPath:@"contents"];
-    a.values = frames;
-    a.calculationMode = kCAAnimationDiscrete;
-    a.duration = 0.75;
-    [self.beacon addAnimation:a forKey:@"lookout"];
+    CGContextClip(c);
+    CGContextDrawImage(c,self.bounds,(__bridge CGImageRef)self.still);
+    CGContextRestoreGState(c);
 }
 @end

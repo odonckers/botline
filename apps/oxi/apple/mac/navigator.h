@@ -1,4 +1,5 @@
 #import "pins.h"
+#import "rail.h"
 
 // Buttons own native keyboard, focus, AX and context-menu behavior. The visual
 // treatment is shared by the compact shelf and conversation list.
@@ -6,6 +7,11 @@
 @property(strong) NSDictionary *record, *source;
 @property(copy) NSString *name, *snippet, *detail;
 @property BOOL compact, chosen, machine;
+@property(nonatomic) BOOL hovered;
+#ifdef OXI_SIDEBAR_QA
+@property NSUInteger focusDraws;
+#endif
+@property(strong) NSTrackingArea *hoverArea;
 @end
 
 static void navText(NSString *text, NSRect rect, NSFont *font, NSColor *ink, BOOL center) {
@@ -19,12 +25,60 @@ static CGFloat navScale(void) {
     return MAX(1,[NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}].pointSize/13.0);
 }
 @implementation OxiContact
+@synthesize hovered = _hovered;
++ (NSFocusRingType)defaultFocusRingType { return NSFocusRingTypeExterior; }
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+    for (NSString *name in @[NSWindowDidBecomeKeyNotification,NSWindowDidResignKeyNotification]) {
+        [center removeObserver:self name:name object:nil];
+        if (self.window) [center addObserver:self selector:@selector(refreshFocus:) name:name object:self.window];
+    }
+    if (!self.window) return;
+    // Install after AppKit configures the borderless cell. Keep the native
+    // keyboard ring independent of the contact's backing shadow.
+    self.shadow = nil;
+    [(NSCell *)self.cell setFocusRingType:NSFocusRingTypeExterior];
+    self.focusRingType = NSFocusRingTypeExterior;
+}
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (BOOL)allowsVibrancy { return NO; }
 - (BOOL)acceptsFirstResponder { return YES; }
+- (void)refreshFocus:(NSNotification *)note {
+    self.needsDisplay=YES;
+    [self noteFocusRingMaskChanged];
+}
+- (BOOL)becomeFirstResponder {
+    BOOL ok=[super becomeFirstResponder];
+    [self refreshFocus:nil];
+    return ok;
+}
+- (BOOL)resignFirstResponder {
+    BOOL ok=[super resignFirstResponder];
+    [self refreshFocus:nil];
+    return ok;
+}
 - (NSSize)intrinsicContentSize {
     return NSMakeSize(NSViewNoIntrinsicMetric,ceil((self.compact ? 76 : self.machine ? 58 : self.detail.length ? 73 : 59)*navScale()));
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (self.hoverArea) [self removeTrackingArea:self.hoverArea];
+    self.hoverArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+        options:NSTrackingMouseEnteredAndExited|NSTrackingActiveInKeyWindow
+        owner:self userInfo:nil];
+    [self addTrackingArea:self.hoverArea];
+}
+- (void)setHovered:(BOOL)value {
+    _hovered=value;
+    self.needsDisplay=YES;
+}
+- (void)mouseEntered:(NSEvent *)event { self.hovered=self.enabled; }
+- (void)mouseExited:(NSEvent *)event { self.hovered=NO; }
+- (NSRect)focusRingMaskBounds { return NSInsetRect(self.bounds,2,2); }
+- (void)drawFocusRingMask {
+    [[NSBezierPath bezierPathWithRoundedRect:self.focusRingMaskBounds xRadius:9 yRadius:9] fill];
 }
 - (void)mouseDown:(NSEvent *)e { [self.window makeFirstResponder:self]; [super mouseDown:e]; }
 - (void)keyDown:(NSEvent *)e {
@@ -36,22 +90,28 @@ static CGFloat navScale(void) {
     BOOL dark = [[self.effectiveAppearance bestMatchFromAppearancesWithNames:
         @[NSAppearanceNameDarkAqua,NSAppearanceNameAqua]] isEqual:NSAppearanceNameDarkAqua];
     BOOL contrast = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast;
-    if (self.chosen || self.machine || self.highlighted) {
-        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,2,2) xRadius:12 yRadius:12];
-        [NSGraphicsContext saveGraphicsState];
-        if (!contrast) {
-            NSShadow *shadow = [NSShadow new];
-            shadow.shadowOffset = NSMakeSize(0,-1);
-            shadow.shadowBlurRadius = 3;
-            shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.13];
-            [shadow set];
-        }
-        CGFloat l = dark ? (self.chosen ? 0.21 : 0.16) : (self.highlighted ? 0.87 : 1);
+    BOOL hover = self.hovered && self.window.isKeyWindow;
+#ifdef OXI_SIDEBAR_QA
+    hover = self.hovered;
+#endif
+    if (self.chosen || hover || self.highlighted) {
+        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:self.focusRingMaskBounds xRadius:9 yRadius:9];
+        CGFloat l = dark ? (self.chosen ? 0.205 : 0.165) : (self.chosen ? 0.865 : 0.91);
+        if (self.highlighted || (hover && self.chosen)) l += dark ? 0.045 : -0.04;
         [[NSColor colorWithSRGBRed:l green:l blue:l alpha:1] setFill];
         [path fill];
-        [NSGraphicsContext restoreGraphicsState];
-        [(contrast ? NSColor.labelColor : NSColor.separatorColor) setStroke];
-        [path stroke];
+        if (contrast) { [NSColor.labelColor setStroke]; [path stroke]; }
+    }
+    // The cell is custom drawn. Keep AppKit's exterior ring and paint the
+    // system focus color inside the clipping boundary of scrolling rows.
+    if (self.window.isKeyWindow && self.window.firstResponder==self) {
+        NSBezierPath *ring=[NSBezierPath bezierPathWithRoundedRect:self.focusRingMaskBounds xRadius:9 yRadius:9];
+        ring.lineWidth=contrast ? 3 : 2.5;
+        [NSColor.keyboardFocusIndicatorColor setStroke];
+        [ring stroke];
+#ifdef OXI_SIDEBAR_QA
+        self.focusDraws++;
+#endif
     }
     NSString *seed = field(self.record,@"key");
     if (!seed.length) seed = self.name;
@@ -85,8 +145,21 @@ static CGFloat navScale(void) {
     navText(self.name,NSMakeRect(left,9*s,width,19*s),[NSFont systemFontOfSize:14*s weight:NSFontWeightSemibold],ink,NO);
     navText(self.snippet,NSMakeRect(left,29*s,width,19*s),[NSFont systemFontOfSize:13*s],muted,NO);
     if (self.detail.length) navText(self.detail,NSMakeRect(left,48*s,width,17*s),[NSFont systemFontOfSize:11*s weight:NSFontWeightMedium],muted,NO);
-    if (self.machine) [[NSImage imageWithSystemSymbolName:@"chevron.up.chevron.down" accessibilityDescription:nil]
-        drawInRect:NSMakeRect(w-25,(h-15)/2,12,15)];
+    if (self.machine) {
+        // A raw template drawn by NSImage doesn't inherit NSButton's tint.
+        NSBezierPath *arrows=[NSBezierPath bezierPath];
+        arrows.lineWidth=contrast ? 2.2 : 1.8;
+        arrows.lineCapStyle=NSLineCapStyleRound;
+        arrows.lineJoinStyle=NSLineJoinStyleRound;
+        CGFloat x=floor(w-19), y=floor(h/2);
+        for (int sign=-1;sign<=1;sign+=2) {
+            [arrows moveToPoint:NSMakePoint(x-4,y+sign*3)];
+            [arrows lineToPoint:NSMakePoint(x,y+sign*7)];
+            [arrows lineToPoint:NSMakePoint(x+4,y+sign*3)];
+        }
+        [ink setStroke];
+        [arrows stroke];
+    }
 }
 @end
 
@@ -104,11 +177,7 @@ static CGFloat navScale(void) {
 @property(weak) id<OxiNavigationOwner> owner;
 @property NSInteger columns;
 @property BOOL preview;
-@property(weak) LookoutArt *rail;
-@property BOOL landing;
-@property(weak) NSStackView *sidebar;
-@property(strong) NSLayoutConstraint *aspect;
-- (void)scheduleRail;
+@property(weak) OxiRail *rail;
 - (void)reload;
 - (id)expansionKey:(NSDictionary *)r;
 @end
@@ -130,11 +199,16 @@ static CGFloat navScale(void) {
         _pins = [NSMutableOrderedSet orderedSetWithObject:pinKey(_items[1],YES)];
         [_expanded addObject:pinKey(_demo,YES)];
     } else {
+#ifdef OXI_SIDEBAR_QA
+        _pins = [NSMutableOrderedSet new];
+#else
         _store = [[NSUserDefaults alloc] initWithSuiteName:@"com.odonckers.oxi.mac.navigator"];
         _pins = readPins(_store);
+#endif
     }
     _machine = [OxiContact new];
     _machine.bordered = NO;
+    _machine.focusRingType = NSFocusRingTypeExterior;
     _machine.machine = YES;
     _machine.title = @"";
     _machine.tag = 13;
@@ -144,28 +218,15 @@ static CGFloat navScale(void) {
     _scroll.drawsBackground = NO;
     _scroll.hasVerticalScroller = YES;
     _scroll.autohidesScrollers = YES;
+    _scroll.contentView.postsBoundsChangedNotifications = YES;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(scrolled:) name:NSViewBoundsDidChangeNotification object:_scroll.contentView];
     _scroll.contentView.postsFrameChangedNotifications = YES;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resized:) name:NSViewFrameDidChangeNotification object:_scroll.contentView];
     return self;
 }
-- (void)scheduleRail {
-    if (!self.rail) return;
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateRail) object:nil];
-    [self performSelector:@selector(updateRail) withObject:nil afterDelay:0];
-}
-- (void)updateRail {
-    // Use the full sidebar height, independent of whether the scene is visible.
-    CGFloat available = NSHeight(self.sidebar.bounds) - 60;
-    for (NSView *v in self.sidebar.arrangedSubviews)
-        if (v != self.rail && v != self.scroll) available -= NSHeight(v.frame);
-    CGFloat scene = MAX(0,NSWidth(self.sidebar.bounds)-24) * 61.0/104.0;
-    BOOL show = !self.landing && scene > 0 && available >= scene + MAX(280,NSHeight(self.scroll.documentView.frame));
-    if (show == self.aspect.active) return;
-    self.aspect.active = show;
-    self.rail.hidden = !show;
-}
+- (void)scrolled:(NSNotification *)note { self.rail.needsDisplay = YES; }
 - (void)resized:(NSNotification *)note {
-    [self scheduleRail];
+    self.rail.needsDisplay = YES;
     NSInteger cols = MAX(2,MIN(5,floor(NSWidth(self.scroll.contentView.bounds)/(80*navScale()))));
     if (cols != self.columns) {
         self.columns = cols;
@@ -220,6 +281,7 @@ static CGFloat navScale(void) {
     OxiContact *b = [OxiContact new];
     b.title = @"";
     b.bordered = NO;
+    b.focusRingType = NSFocusRingTypeExterior;
     b.record = r;
     b.source = sessionView;
     b.compact = compact;
@@ -256,8 +318,17 @@ static CGFloat navScale(void) {
     // Use a standard AppKit disclosure for keyboard and VoiceOver.
     NSButton *arrow = [NSButton buttonWithTitle:@"" target:self action:@selector(toggleList:)];
     [arrow setButtonType:NSButtonTypeOnOff];
-    arrow.bezelStyle = NSBezelStyleDisclosure;
-    arrow.state = [self.expanded containsObject:[self expansionKey:r]] ? NSControlStateValueOn : NSControlStateValueOff;
+    arrow.bordered = NO;
+    arrow.imagePosition = NSImageOnly;
+    arrow.contentTintColor = NSColor.labelColor;
+    NSImageSymbolConfiguration *weight = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightSemibold];
+    BOOL expanded = [self.expanded containsObject:[self expansionKey:r]];
+    NSString *symbol = expanded ? @"chevron.down" : @"chevron.right";
+    arrow.image = [[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil] imageWithSymbolConfiguration:weight];
+    [arrow.widthAnchor constraintEqualToConstant:22].active = YES;
+    [arrow.heightAnchor constraintGreaterThanOrEqualToConstant:24].active = YES;
+    arrow.focusRingType = NSFocusRingTypeExterior;
+    arrow.state = expanded ? NSControlStateValueOn : NSControlStateValueOff;
     [(NSCell *)arrow.cell setRepresentedObject:toggle];
     [arrow setAccessibilityLabel:[@"Checklist for " stringByAppendingString:field(r,@"title")]];
     [arrow setAccessibilityValue:arrow.state == NSControlStateValueOn ? @"Expanded" : @"Collapsed"];
@@ -371,6 +442,6 @@ static CGFloat navScale(void) {
         [list.trailingAnchor constraintEqualToAnchor:doc.trailingAnchor]]];
     [doc layoutSubtreeIfNeeded];
     [doc scrollPoint:NSMakePoint(0,y)];
-    [self scheduleRail];
+    self.rail.needsDisplay = YES;
 }
 @end

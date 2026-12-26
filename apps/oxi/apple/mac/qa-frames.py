@@ -30,7 +30,17 @@ def heme_history():
     return thread
 
 
-qa_peer.history = heme_history
+sidebar = os.environ.get("OXI_SIDEBAR_QA")
+if sidebar:
+    # Feed a synthetic management catalog into the real Blood projector.
+    names = ("Juniper", "Arden", "Release notes", "Documentation", "Build checks",
+             "Keyboard review", "Design audit", "Archive", "Packaging", "Accessibility",
+             "Test fixtures", "Local review", "Change log", "Diagnostics", "Examples")
+    for i, name in enumerate(names, start=10):
+        qa_peer.SHELL["bots"].append(dict(name=name, id=f"00000000-0000-4000-8000-{i:012d}",
+                                         standing_thread=f"00000000-0000-4000-8000-{i+100:012d}"))
+else:
+    qa_peer.history = heme_history
 
 
 def connect(listener):
@@ -80,6 +90,11 @@ def run(app, path):
     frames["empty"].append(view)
     event("bot", id=BOT)
     wait(lambda d: len(d["actions"]) == 2)
+    if sidebar:
+        rows = view["conversations"]
+        assert len(rows) == 16 and rows[0]["selected"] and rows[0]["tasks"]
+        assert all(row["key"] for row in rows)
+        return {"sidebar": [initial, view]}
     assert [i["kind"] for i in view["display"]["items"]] == ["user_message", "assistant_message", "tool", "text"]
     assert view["display"]["items"][1]["text"] == "I have a simulated two-file patch to review."
     assert json.loads(view["display"]["pending"][0]["details"]) == heme_history()["requests"][0]["details"]
@@ -107,6 +122,28 @@ with tempfile.TemporaryDirectory(dir="/tmp") as root, socket.socket(socket.AF_UN
             samples = run(fixture, path)
         finally:
             fixture.kill()
+
+if sidebar == "app" and len(sys.argv) == 4:
+    # The peer and Blood subprocess are already closed. Bundle only the short list.
+    frames = samples["sidebar"]
+    frames[1]["conversations"] = frames[1]["conversations"][:1]
+    with open(sys.argv[3], "x", encoding="utf-8") as output:
+        json.dump(frames, output)
+    raise SystemExit(0)
+
+if sidebar == "A" and len(sys.argv) == 4:
+    failure = 0
+    for theme in ("--light", "--dark"):
+        for density in ("short", "busy"):
+            mode = "A-" + density
+            folder = os.path.abspath(mode + "-" + theme[2:])
+            os.mkdir(folder)
+            result = subprocess.run([sys.argv[3], mode, theme, folder],
+                                    input=json.dumps(samples["sidebar"]).encode(), timeout=45)
+            if result.returncode:
+                print(mode, theme, "exit", result.returncode, file=sys.stderr)
+                failure = failure or result.returncode
+    raise SystemExit(failure)
 
 if len(sys.argv) == 4:
     failure = 0

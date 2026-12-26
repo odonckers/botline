@@ -265,11 +265,9 @@ static NSViewController *controller(NSView *v) {
         ![displayV1[@"unknown"] length] && ![displayV1[@"inflight"] length];
     self.center.hidden = landing;
     self.welcome.hidden = !landing;
-    self.navigator.landing = landing;
     self.railBrowse.hidden = landing;
     self.connectionError.stringValue = slot[20] ?: @"";
     self.connectionError.hidden = !self.connectionError.stringValue.length;
-    [self.navigator scheduleRail];
 }
 - (void)focusDraft:(id)sender {
     if (self.center.hidden) return;
@@ -593,20 +591,19 @@ static NSViewController *controller(NSView *v) {
     self.railBrowse = browse;
     browse.title = slot[25];
     [browse setAccessibilityLabel:slot[25]];
-    LookoutArt *rail = [[LookoutArt alloc] initWithFrame:NSMakeRect(0,0,208,122)];
-    NSMutableArray *railViews = [NSMutableArray arrayWithObjects:hostChip,list,nil];
-    if (rail && (sessionView || !empty)) {
-        [railViews addObject:rail];
-        self.navigator.rail = rail;
-        self.navigator.aspect = [rail.heightAnchor constraintEqualToAnchor:rail.widthAnchor multiplier:61.0/104.0];
-        rail.hidden = YES;
-        rail.played = YES;
-    }
     NSStackView *bottom = [NSStackView stackViewWithViews:@[markView(23),browse,[NSView new]]];
-    [railViews addObject:bottom];
-    NSStackView *side = column(railViews,12);
-    self.navigator.sidebar = side;
-    NSSplitViewItem *sidebar = [NSSplitViewItem sidebarWithViewController:controller(side)];
+    NSStackView *side = column(@[hostChip,list,bottom],12);
+    OxiRail *rail = [OxiRail new];
+    self.navigator.rail = rail;
+    rail.list = list;
+    side.translatesAutoresizingMaskIntoConstraints = NO;
+    [rail addSubview:side];
+    [NSLayoutConstraint activateConstraints:@[
+        [side.topAnchor constraintEqualToAnchor:rail.topAnchor],
+        [side.bottomAnchor constraintEqualToAnchor:rail.bottomAnchor],
+        [side.leadingAnchor constraintEqualToAnchor:rail.leadingAnchor],
+        [side.trailingAnchor constraintEqualToAnchor:rail.trailingAnchor]]];
+    NSSplitViewItem *sidebar = [NSSplitViewItem sidebarWithViewController:controller(rail)];
     sidebar.holdingPriority = NSLayoutPriorityWindowSizeStayPut - 70;
     sidebar.minimumThickness = 254;
     sidebar.maximumThickness = 410;
@@ -793,7 +790,6 @@ static NSViewController *controller(NSView *v) {
 #else
     [w makeKeyAndOrderFront:nil];
 #endif
-    [self.navigator scheduleRail];
     if (!empty && !receivedDisplay) {
         [doc layoutSubtreeIfNeeded];
         [doc scrollPoint:NSMakePoint(0,MAX(0,NSHeight(doc.bounds)-NSHeight(scroll.contentView.bounds)))];
