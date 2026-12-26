@@ -6,6 +6,7 @@
 #error Simulator only
 #endif
 
+void checkSidebar(OxiPage *page, NSInteger run);
 BOOL checkPage(OxiPage *page, NSDictionary *projection);
 void checkDetails(OxiPage *page, NSInteger mode, NSInteger run);
 @interface OxiScene : UIResponder <UIWindowSceneDelegate>
@@ -46,6 +47,8 @@ void checkDetails(OxiPage *page, NSInteger mode, NSInteger run);
         NSInteger mode = [args integerForKey:@"OxiSceneIndex"];
         if ((mode == 1 || mode == 2) && !page.tableView.tableHeaderView) return;
         if (!page.tableView.visibleCells.count) return;
+        if (mode == 3 && [args boolForKey:@"OxiSidebarQA"])
+            checkSidebar(page, [args integerForKey:@"OxiRun"]);
         if ((mode == 5 || mode == 6) && [args boolForKey:@"OxiDetailQA"])
             checkDetails(page, mode, [args integerForKey:@"OxiRun"]);
     }

@@ -30,7 +30,110 @@ static NSString *summary(NSDictionary *row) {
     return [NSString stringWithFormat:@"%@\n%@", status, preview];
 }
 
+// A single stationary backing for the table. Never a list item or input target.
+@interface OxiGrain : UIView
+@property(nonatomic, readonly) BOOL glowing;
+- (void)respondAt:(CGPoint)point;
+@end
+
+@implementation OxiGrain {
+    CGPoint _origin;
+    NSInteger _phase;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = UIColor.systemBackgroundColor;
+        self.userInteractionEnabled = NO;
+        self.accessibilityElementsHidden = YES;
+        self.contentMode = UIViewContentModeRedraw;
+        [self registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitAccessibilityContrast.class,
+                                        UITraitPreferredContentSizeCategory.class]
+                         withHandler:^(id<UITraitEnvironment> environment, UITraitCollection *previous) {
+            [(OxiGrain *)environment resetSurface:nil];
+        }];
+        for (NSNotificationName name in @[UIAccessibilityReduceMotionStatusDidChangeNotification,
+                UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+                UIAccessibilityDarkerSystemColorsStatusDidChangeNotification]) {
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resetSurface:) name:name object:nil];
+        }
+    }
+    return self;
+}
+
+- (BOOL)glowing { return _phase != 0; }
+
+- (void)resetSurface:(NSNotification *)notification {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    _phase = 0;
+    [self setNeedsDisplay];
+}
+
+- (BOOL)plain {
+    return UIAccessibilityIsReduceTransparencyEnabled() || UIAccessibilityDarkerSystemColorsEnabled() ||
+        self.traitCollection.accessibilityContrast == UIAccessibilityContrastHigh;
+}
+
+- (void)respondAt:(CGPoint)point {
+    if (!self.window || self.plain || UIAccessibilityIsReduceMotionEnabled() || !UIView.areAnimationsEnabled) return;
+    [self resetSurface:nil];
+    _origin = point;
+    _phase = 2;
+    [self performSelector:@selector(dim) withObject:nil afterDelay:0.18 inModes:@[NSRunLoopCommonModes]];
+}
+
+- (void)dim {
+    if (!_phase) return;
+    _phase--;
+    [self setNeedsDisplayInRect:CGRectMake(_origin.x - 48, _origin.y - 40, 96, 80)];
+    if (_phase) [self performSelector:@selector(dim) withObject:nil afterDelay:0.16 inModes:@[NSRunLoopCommonModes]];
+}
+
+- (void)drawRect:(CGRect)rect {
+    [UIColor.systemBackgroundColor setFill];
+    UIRectFill(rect);
+    if (self.plain) return;
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    BOOL large = UIContentSizeCategoryIsAccessibilityCategory(self.traitCollection.preferredContentSizeCategory);
+    CGFloat width = CGRectGetWidth(self.bounds), height = CGRectGetHeight(self.bounds);
+    // Lookout's #AE233A and #FF475E. Sparse, stable steps across the full surface.
+    UIColor *rock = [UIColor colorWithRed:174/255.0 green:35/255.0 blue:58/255.0 alpha:1];
+    UIColor *fire = [UIColor colorWithRed:1 green:71/255.0 blue:94/255.0 alpha:1];
+    CGFloat quiet = (dark ? 0.095 : 0.055) * (large ? 0.55 : 1);
+    UIColor *edge = [(dark ? fire : rock) colorWithAlphaComponent:quiet];
+    UIColor *field = [(dark ? fire : rock) colorWithAlphaComponent:quiet * 0.35];
+    for (NSInteger y = 0; y < height; y += 8) {
+        for (NSInteger x = 0; x < width; x += 8) {
+            uint32_t n = (uint32_t)x * 2654435761u ^ (uint32_t)y * 2246822519u;
+            uint32_t sample = n ^ (n >> 16);
+            BOOL margin = x < 16 || x >= width - 16;
+            if (sample % (margin ? 13 : 29)) continue;
+            [(margin ? edge : field) setFill];
+            UIRectFillUsingBlendMode(CGRectMake(x,y,2,2), kCGBlendModeNormal);
+        }
+    }
+    // Broken contour in the lower margin, without a panel or reserved height.
+    [edge setFill];
+    static const int ridge[] = {3,4,4,6,7,6,4,3,3,2,1,2,3,2,4,5,7,9,8,6,7,5,4,3};
+    for (NSInteger x = 0; x < width; x += 4) {
+        NSInteger i = (NSInteger)(23 * x / MAX(width,1));
+        CGFloat y = floor(height / 4) * 4 - 4 * ridge[i];
+        if (x % 28) UIRectFillUsingBlendMode(CGRectMake(x,y,4,4), kCGBlendModeNormal);
+        if (x % 12 == 0) UIRectFillUsingBlendMode(CGRectMake(x,y+8,4,4), kCGBlendModeNormal);
+    }
+    if (!_phase) return;
+    static const int sparks[][2] = {{-9,1},{-7,-2},{-6,3},{-5,-4},{-4,1},{4,-3},{5,2},{7,-1},{8,3},{-2,-6},{2,6}};
+    [[fire colorWithAlphaComponent:_phase == 2 ? 0.40 : 0.15] setFill];
+    for (NSUInteger i = 0; i < sizeof(sparks)/sizeof(sparks[0]); i++) {
+        CGFloat x = floor(_origin.x/4)*4 + 4*sparks[i][0];
+        CGFloat y = floor(_origin.y/4)*4 + 4*sparks[i][1];
+        UIRectFillUsingBlendMode(CGRectMake(x,y,4,4), kCGBlendModeNormal);
+    }
+}
+@end
+
 @implementation OxiNavigator {
+    OxiGrain *_grain;
     NSDictionary *_model;
     NSArray *_rows;
 }
@@ -72,6 +175,7 @@ static NSString *summary(NSDictionary *row) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Conversations";
+    _grain = [[OxiGrain alloc] initWithFrame:self.tableView.bounds];
     self.tableView.backgroundColor = UIColor.systemBackgroundColor;
     self.tableView.separatorInset = UIEdgeInsetsMake(0, 76, 0, 16);
     self.tableView.sectionHeaderHeight = UITableViewAutomaticDimension;
@@ -86,8 +190,13 @@ static NSString *summary(NSDictionary *row) {
     return [UIAction actionWithTitle:title image:icon ? [UIImage systemImageNamed:icon] : nil
         identifier:nil handler:^(UIAction *sender) {
             OxiNavigator *page = owner;
-            if (page && page->_model == source && page.navigationController.topViewController == page)
-                [page apply:action key:key];
+            if (!page || page->_model != source || page.navigationController.topViewController != page) return;
+            UIView *control = [sender.sender isKindOfClass:UIButton.class] ? sender.sender : nil;
+            BOOL toggle = control.window && [action isEqual:@"toggle"];
+            CGPoint point = toggle ? [control convertPoint:CGPointMake(CGRectGetMidX(control.bounds),
+                CGRectGetMidY(control.bounds)) toView:page->_grain] : CGPointZero;
+            if ([page apply:action key:key] && toggle && ![source[@"expanded"] isEqual:page->_model[@"expanded"]])
+                [page->_grain respondAt:point];
         }];
 }
 
@@ -112,12 +221,6 @@ static NSString *summary(NSDictionary *row) {
     button.showsMenuAsPrimaryAction = YES;
     [button sizeToFit];
     button.frame = CGRectMake(0, 0, MIN(295, button.bounds.size.width + 8), 44);
-    if (!UIAccessibilityIsReduceTransparencyEnabled() && !UIAccessibilityDarkerSystemColorsEnabled()) {
-        button.layer.shadowColor = UIColor.blackColor.CGColor;
-        button.layer.shadowOpacity = 0.08;
-        button.layer.shadowOffset = CGSizeMake(0, 2);
-        button.layer.shadowRadius = 4;
-    }
     self.navigationItem.titleView = button;
     UILabel *empty = [UILabel new];
     empty.numberOfLines = 0;
@@ -126,7 +229,7 @@ static NSString *summary(NSDictionary *row) {
     empty.adjustsFontForContentSizeCategory = YES;
     empty.textColor = UIColor.secondaryLabelColor;
     empty.text = @"Offline\nSwitch machines to view conversations.";
-    self.tableView.backgroundView = (_rows.count || [_model[@"shelf"] count]) ? nil : empty;
+    self.tableView.backgroundView = (_rows.count || [_model[@"shelf"] count]) ? _grain : empty;
     [self.tableView reloadData];
 }
 
@@ -153,9 +256,24 @@ static NSString *summary(NSDictionary *row) {
     return [_model[@"recent"] count] ? @"Recent" : nil;
 }
 
+// Keep UIKit's floating header, typography, margins and self-sizing. The
+// backing hides moving shelf icons without tinting or blurring the title.
+- (void)tableView:(UITableView *)table willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
+    if (![view isKindOfClass:UITableViewHeaderFooterView.class]) return;
+    UITableViewHeaderFooterView *header = (UITableViewHeaderFooterView *)view;
+    UIView *backing = [[UIView alloc] initWithFrame:header.bounds];
+    backing.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    backing.userInteractionEnabled = NO;
+    backing.accessibilityElementsHidden = YES;
+    backing.opaque = YES;
+    backing.backgroundColor = UIColor.systemBackgroundColor;
+    header.backgroundView = backing;
+}
+
 - (UITableViewCell *)shelf {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.backgroundColor = UIColor.clearColor;
     cell.isAccessibilityElement = NO;
     UIScrollView *scroll = [UIScrollView new];
     UIStackView *stack = [UIStackView new];
@@ -241,6 +359,7 @@ static NSString *summary(NSDictionary *row) {
             UIAction *toggle = [self disclosure:row];
             UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
             [button setImage:toggle.image forState:UIControlStateNormal];
+            button.accessibilityIdentifier = @"checklist-toggle";
             [button addAction:toggle forControlEvents:UIControlEventTouchUpInside];
             button.frame = CGRectMake(0, 0, 44, 44);
             button.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", toggle.title, row[@"title"]];
@@ -290,11 +409,27 @@ static NSString *summary(NSDictionary *row) {
     } else {
         cell.contentConfiguration = config;
     }
-    cell.backgroundColor = selected ? UIColor.secondarySystemBackgroundColor : UIColor.systemBackgroundColor;
+    cell.backgroundColor = selected ? UIColor.tertiarySystemFillColor : UIColor.clearColor;
+    if (!task) {
+        UIHoverGestureRecognizer *hover = [[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)];
+        hover.cancelsTouchesInView = NO;
+        [cell addGestureRecognizer:hover];
+    }
     cell.accessibilityTraits = task ? UIAccessibilityTraitStaticText : UIAccessibilityTraitButton;
     if (selected) cell.accessibilityTraits |= UIAccessibilityTraitSelected;
     cell.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", row[@"title"], summary(row)];
     return cell;
+}
+
+- (void)hover:(UIHoverGestureRecognizer *)hover {
+    UITableViewCell *cell = (UITableViewCell *)hover.view;
+    BOOL selected = (cell.accessibilityTraits & UIAccessibilityTraitSelected) != 0;
+    if (hover.state == UIGestureRecognizerStateBegan) {
+        cell.backgroundColor = selected ? UIColor.secondarySystemFillColor : UIColor.quaternarySystemFillColor;
+        [_grain respondAt:[hover locationInView:_grain]];
+    } else if (hover.state == UIGestureRecognizerStateEnded || hover.state == UIGestureRecognizerStateCancelled) {
+        cell.backgroundColor = selected ? UIColor.tertiarySystemFillColor : UIColor.clearColor;
+    }
 }
 
 - (UIContextMenuConfiguration *)tableView:(UITableView *)table contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)path point:(CGPoint)point {

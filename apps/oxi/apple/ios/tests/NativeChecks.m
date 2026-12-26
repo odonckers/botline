@@ -129,3 +129,89 @@ void checkDetails(OxiPage *page, NSInteger mode, NSInteger run) {
         [log writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
     });
 }
+
+// Runs only on the disposable simulator. Inspect the mounted table, including
+// the real accessory button or its full-width accessibility-size counterpart.
+@protocol SidebarSurface
+- (BOOL)glowing;
+@end
+
+static UIButton *checklistControl(UIView *view) {
+    if ([view isKindOfClass:UIButton.class] && [view.accessibilityIdentifier isEqual:@"checklist-toggle"])
+        return (UIButton *)view;
+    for (UIView *child in view.subviews) {
+        UIButton *button = checklistControl(child);
+        if (button) return button;
+    }
+    return nil;
+}
+
+static BOOL captureSidebar(UIWindow *window, NSString *base, NSString *state) {
+    __block BOOL drawn = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
+    NSData *png = [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
+        drawn = [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:YES];
+    }];
+    return drawn && [png writeToFile:[NSString stringWithFormat:@"%@-%@.png", base, state] atomically:YES];
+}
+
+static BOOL pressChecklist(UITableView *table, NSInteger delta) {
+    NSInteger count = [table numberOfRowsInSection:1];
+    NSIndexPath *first = [NSIndexPath indexPathForRow:0 inSection:1];
+    UITableViewCell *cell = [table cellForRowAtIndexPath:first];
+    UIButton *button = checklistControl(cell);
+    if (!button.window || !button.enabled || !button.accessibilityLabel.length || cell.layer.shadowOpacity) return NO;
+    CGPoint center = [button convertPoint:CGPointMake(CGRectGetMidX(button.bounds), CGRectGetMidY(button.bounds))
+                                  toView:table.window];
+    UIView *hit = [table.window hitTest:center withEvent:nil];
+    if (hit != button && ![hit isDescendantOfView:button]) return NO;
+    [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [table layoutIfNeeded];
+    return [table numberOfRowsInSection:1] == count + delta;
+}
+
+// The original AX capture centers the first recent row. Require real overlap
+// with the shelf there, so moving the test back to the top cannot mask bleed.
+static BOOL protectedShelf(UITableView *table) {
+    UITableViewHeaderFooterView *header = [table headerViewForSection:0];
+    UIView *backing = header.backgroundView;
+    if (!header.window || !backing || backing.hidden || backing.alpha < 1 || !backing.opaque ||
+        ![backing.backgroundColor isEqual:UIColor.systemBackgroundColor]) return NO;
+    CGRect cover = [backing convertRect:backing.bounds toView:header];
+    if (!CGRectContainsRect(cover, CGRectInset(header.bounds, 1, 1))) return NO;
+    if (!UIContentSizeCategoryIsAccessibilityCategory(table.traitCollection.preferredContentSizeCategory)) return YES;
+    CGRect shelf = [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+    CGRect pinned = [header convertRect:header.bounds toView:table];
+    return CGRectGetHeight(CGRectIntersection(pinned, shelf)) > 1;
+}
+
+void checkSidebar(OxiPage *page, NSInteger run) {
+    NSString *base = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"sidebar-%ld", (long)run]];
+    if ([NSFileManager.defaultManager fileExistsAtPath:base]) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        UITableView *table = page.tableView;
+        UIWindow *window = table.window;
+        UIView<SidebarSurface> *surface = (UIView<SidebarSurface> *)table.backgroundView;
+        BOOL reduced = UIAccessibilityIsReduceMotionEnabled() || UIAccessibilityIsReduceTransparencyEnabled() ||
+            UIAccessibilityDarkerSystemColorsEnabled() || table.traitCollection.accessibilityContrast == UIAccessibilityContrastHigh;
+        [table scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]
+                     atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+        [table layoutIfNeeded];
+        __block BOOL ok = window && [surface respondsToSelector:@selector(glowing)] && !surface.glowing &&
+            !surface.userInteractionEnabled && surface.accessibilityElementsHidden && !surface.layer.shadowOpacity &&
+            !page.navigationItem.titleView.layer.shadowOpacity && table.scrollEnabled &&
+            captureSidebar(window, base, @"idle") && protectedShelf(table);
+        // Suppress animations locally, without changing any system setting.
+        [UIView performWithoutAnimation:^{
+            ok = ok && pressChecklist(table, -3) && !surface.glowing;
+        }];
+        ok = ok && captureSidebar(window, base, @"reduced") && pressChecklist(table, 3) &&
+            surface.glowing == !reduced && captureSidebar(window, base, reduced ? @"suppressed" : @"active");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            ok = ok && !surface.glowing && captureSidebar(window, base, @"settled");
+            NSString *result = ok ? (reduced ? @"PASS system suppression" : @"PASS active") : @"FAIL sidebar";
+            [result writeToFile:base atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        });
+    });
+}

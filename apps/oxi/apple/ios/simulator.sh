@@ -36,9 +36,20 @@ inspect() {
 }
 capture() {
     local run=$1 scene=$2 name=$3 draft=${4:-0}
-    xcrun simctl launch --terminate-running-process "$id" "$bundle" -OxiRun "$run" -OxiSceneIndex "$scene" -OxiCaptureDraft "$draft" -OxiDetailQA "${OXI_DETAIL_QA:-0}"
+    xcrun simctl launch --terminate-running-process "$id" "$bundle" -OxiRun "$run" -OxiSidebarQA "${OXI_SIDEBAR_QA:-0}" -OxiSceneIndex "$scene" -OxiCaptureDraft "$draft" -OxiDetailQA "${OXI_DETAIL_QA:-0}"
     for ((i=0; i<120; i++)); do
         if [[ -f "$data/tmp/mounted-$run" && $(cat "$data/tmp/mounted-$run") == ok ]]; then
+            if [[ ${OXI_SIDEBAR_QA:-0} == 1 && $scene == 3 ]]; then
+                local base="$data/tmp/sidebar-$run"
+                if [[ ! -s "$base" ]]; then sleep 0.25; continue; fi
+                echo "$name $(cat "$base")"
+                grep -q '^PASS ' "$base" || exit 1
+                local frame
+                for frame in "$base"-*.png; do
+                    cp "$frame" "$stage/$name-${frame##*-}"
+                done
+                return
+            fi
             if [[ "$draft" == 1 && ! -s "$data/tmp/draft-$run" ]]; then
                 sleep 0.25
                 continue
@@ -61,6 +72,20 @@ capture() {
     exit 1
 }
 xcrun simctl ui "$id" appearance light
+if [[ ${OXI_SIDEBAR_QA:-0} == 1 ]]; then
+    run=30
+    for size in large accessibility-extra-extra-extra-large; do
+        xcrun simctl ui "$id" content_size "$size"
+        for theme in light dark; do
+            xcrun simctl ui "$id" appearance "$theme"
+            run=$((run + 1))
+            capture "$run" 3 "sidebar-$theme-$size"
+        done
+    done
+    if [[ ${OXI_INSPECT:-0} == 1 ]]; then inspect "Check disclosure, preview, scrolling and Back."; fi
+    echo "PASS sidebar $stage"
+    exit 0
+fi
 if [[ ${OXI_FINAL_QA:-0} == 1 ]]; then
     OXI_DETAIL_QA=1
     capture 1 0 phone-light
